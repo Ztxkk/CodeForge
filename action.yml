@@ -1,0 +1,52 @@
+name: CodeForge
+description: Static analysis and security scan with a SARIF report
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  path:
+    description: Directory to analyze
+    default: .
+  version:
+    description: Release to use, for example v0.1.0
+    default: latest
+  sarif:
+    description: SARIF file to write
+    default: codeforge.sarif
+  arguments:
+    description: Further arguments of `codeforge scan`, separated by spaces
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install CodeForge
+      shell: bash
+      run: |
+        directory="$RUNNER_TEMP/codeforge"
+        mkdir -p "$directory"
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) name=codeforge-linux-x86_64 file=$name.tar.gz ;;
+          Windows-X64) name=codeforge-windows-x86_64 file=$name.zip ;;
+          *) echo "::error::There is no CodeForge release for $RUNNER_OS on $RUNNER_ARCH"; exit 1 ;;
+        esac
+        tag=()
+        if [ "$VERSION" != latest ]; then tag=("$VERSION"); fi
+        gh release download "${tag[@]}" --repo "$REPOSITORY" --pattern "$name.*" --dir "$directory" --clobber
+        cd "$directory"
+        sha256sum --check "$name.sha256"
+        if [ "$RUNNER_OS" = Windows ]; then 7z x -y "$file"; else tar xzf "$file"; fi
+        echo "$directory/$name" >> "$GITHUB_PATH"
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPOSITORY: ${{ github.action_repository || github.repository }}
+        VERSION: ${{ inputs.version }}
+    - name: Analyze
+      shell: bash
+      # The arguments are split at spaces on purpose.
+      run: codeforge scan "$SCAN_PATH" --no-history --output "$SARIF" $ARGUMENTS
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        SARIF: ${{ inputs.sarif }}
+        ARGUMENTS: ${{ inputs.arguments }}

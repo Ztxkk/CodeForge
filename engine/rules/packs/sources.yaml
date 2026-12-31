@@ -1,0 +1,372 @@
+schema: 1
+pack:
+  id: codeforge-sources
+  name: CodeForge taint sources
+  version: 1.0.0
+  description: Where untrusted data enters a program, shared by all taint rules.
+
+sources:
+  # ---- remote input ---------------------------------------------------------------------
+  - label: HTTP request data
+    kind: remote
+    languages: [java, kotlin]
+    calls:
+      - "*.getParameter"
+      - "*.getParameterValues"
+      - "*.getParameterMap"
+      - "*.getHeader"
+      - "*.getHeaders"
+      - "*.getQueryString"
+      - "*.getCookies"
+      - "*.getPathInfo"
+      - "*.getRequestURI"
+      - HttpServletRequest.getReader
+      - HttpServletRequest.getInputStream
+      - "*.getOriginalFilename"
+      - "call.receive"
+      - "call.receiveText"
+      - "call.receiveParameters"
+    values: ["call.parameters", "call.request.queryParameters"]
+    parameter_annotations:
+      - RequestParam
+      - PathVariable
+      - RequestBody
+      - RequestHeader
+      - CookieValue
+      - ModelAttribute
+      - MatrixVariable
+      - QueryParam
+      - PathParam
+      - FormParam
+      - HeaderParam
+      - BeanParam
+
+  # Plugins of Minecraft servers and proxies: Bukkit, Spigot, Paper, BungeeCord, Velocity.
+  - label: input of a player
+    kind: remote
+    languages: [java, kotlin]
+    function_names: [onCommand, onTabComplete, onPluginMessageReceived]
+    calls:
+      - AsyncPlayerChatEvent.getMessage
+      - PlayerChatEvent.getMessage
+      - PlayerCommandPreprocessEvent.getMessage
+      - AsyncChatEvent.message
+      - AsyncChatEvent.originalMessage
+      - ChatEvent.getMessage
+      - PluginMessageEvent.getData
+      - SignChangeEvent.getLine
+      - SignChangeEvent.getLines
+      - SignChangeEvent.line
+      - SignChangeEvent.lines
+      - PlayerEditBookEvent.getNewBookMeta
+      - AnvilInventory.getRenameText
+      - AnvilView.getRenameText
+      - StringArgumentType.getString
+    # Kotlin reads the same data as properties.
+    values:
+      - AsyncPlayerChatEvent.message
+      - PlayerChatEvent.message
+      - PlayerCommandPreprocessEvent.message
+      - ChatEvent.message
+      - SignChangeEvent.lines
+      - AnvilInventory.renameText
+
+  - label: HTTP request data
+    kind: remote
+    languages: [python]
+    values:
+      - request.args
+      - request.form
+      - request.values
+      - request.json
+      - request.data
+      - request.files
+      - request.cookies
+      - request.headers
+      - request.GET
+      - request.POST
+      - request.COOKIES
+      - request.FILES
+      - request.META
+      - request.body
+      - request.query_params
+      - request.path_params
+      - request.match_info
+      - request.query
+    calls:
+      - request.get_json
+      - request.get_data
+      - request.json
+      - request.form
+      - request.body
+      - "self.get_argument"
+      - "self.get_arguments"
+    function_annotations:
+      - "app.route"
+      - "bp.route"
+      - "blueprint.route"
+      - "app.get"
+      - "app.post"
+      - "app.put"
+      - "app.delete"
+      - "app.patch"
+      - "router.get"
+      - "router.post"
+      - "router.put"
+      - "router.delete"
+      - "router.patch"
+      - api_view
+
+  - label: HTTP request data
+    kind: remote
+    languages: [javascript, typescript]
+    values:
+      - req.query
+      - req.body
+      - req.params
+      - req.headers
+      - req.cookies
+      - req.url
+      - req.originalUrl
+      - req.path
+      - req.files
+      - request.query
+      - request.body
+      - request.params
+      - request.headers
+      - request.cookies
+      - ctx.query
+      - ctx.params
+      - ctx.request.body
+      - ctx.request.query
+      - event.queryStringParameters
+      - event.pathParameters
+      - event.body
+    calls:
+      - req.param
+      - req.get
+      - req.header
+    parameter_annotations: [Body, Query, Param, Headers, UploadedFile]
+
+  - label: browser URL or message
+    kind: browser
+    languages: [javascript, typescript]
+    values:
+      - location.search
+      - location.hash
+      - location.href
+      - window.location
+      - document.location
+      - document.URL
+      - document.referrer
+      - document.cookie
+      - window.name
+
+  - label: HTTP request data
+    kind: remote
+    languages: [csharp]
+    values:
+      - Request.QueryString
+      - Request.Query
+      - Request.Form
+      - Request.Params
+      - Request.Headers
+      - Request.Cookies
+      - Request.Path
+      - Request.RawUrl
+      - Request.Body
+      - Request.RouteValues
+    parameter_annotations: [FromQuery, FromBody, FromRoute, FromForm, FromHeader]
+    function_annotations: [HttpGet, HttpPost, HttpPut, HttpDelete, HttpPatch]
+
+  - label: HTTP request data
+    kind: remote
+    languages: [go]
+    calls:
+      - "r.FormValue"
+      - "r.PostFormValue"
+      - "req.FormValue"
+      - "http.Request.FormValue"
+      - "http.Request.PostFormValue"
+      - "*.URL.Query"
+      - "*.Header.Get"
+      - "*.Cookie"
+      - "mux.Vars"
+      - "chi.URLParam"
+      - "gin.Context.Query"
+      - "gin.Context.Param"
+      - "gin.Context.PostForm"
+      - "gin.Context.GetHeader"
+      - "echo.Context.QueryParam"
+      - "echo.Context.Param"
+      - "echo.Context.FormValue"
+    values:
+      - "http.Request.Form"
+      - "http.Request.PostForm"
+      - "http.Request.Body"
+      - "http.Request.URL"
+      - "r.Form"
+      - "r.Body"
+
+  - label: HTTP request data
+    kind: remote
+    languages: [php]
+    values: [_GET, _POST, _REQUEST, _COOKIE, _FILES, _SERVER]
+    calls:
+      - "filter_input"
+      - "getallheaders"
+      - "request.input"
+      - "request.get"
+      - "request.query"
+      - "request.all"
+
+  - label: HTTP request data
+    kind: remote
+    languages: [rust]
+    parameter_types: ["Query<>", "Path<>", "Form<>", "Json<>", HeaderMap, HttpRequest]
+    calls:
+      - "req.query_string"
+      - "req.match_info"
+      - "request.uri"
+
+  - label: HTTP request data
+    kind: remote
+    languages: [lua]
+    calls:
+      - ngx.req.get_uri_args
+      - ngx.req.get_post_args
+      - ngx.req.get_body_data
+      - ngx.req.get_headers
+      - "*:getQuery"
+    values: [ngx.var, ngx.var.args]
+
+  - label: network data
+    kind: remote
+    languages: [c, cpp]
+    writes:
+      - { calls: [recv, recvfrom], args: [1] }
+
+  # ---- local input ----------------------------------------------------------------------
+  - label: command-line argument
+    kind: local
+    languages: [java, kotlin, c, cpp, csharp]
+    function_names: [main, Main]
+
+  - label: environment or console input
+    kind: local
+    languages: [java, kotlin]
+    calls: [System.getenv, System.getProperty, Scanner.nextLine, Scanner.next, "readLine", "readln", Console.readLine]
+
+  - label: environment, argument or console input
+    kind: local
+    languages: [python]
+    values: [sys.argv, os.environ]
+    calls: [input, raw_input, os.getenv, sys.stdin.read, sys.stdin.readline]
+
+  - label: environment or argument
+    kind: local
+    languages: [javascript, typescript]
+    values: [process.argv, process.env]
+
+  - label: environment, argument or console input
+    kind: local
+    languages: [go]
+    values: [os.Args]
+    calls: [os.Getenv, flag.Arg, flag.Args]
+
+  - label: environment, argument or console input
+    kind: local
+    languages: [rust]
+    calls: [env.args, env.var, std.env.args, std.env.var]
+    writes:
+      - { calls: ["*.read_line", "*.read_to_string"], args: [0] }
+
+  - label: environment or console input
+    kind: local
+    languages: [csharp]
+    calls: [Console.ReadLine, Environment.GetEnvironmentVariable, Environment.GetCommandLineArgs]
+
+  - label: environment or argument
+    kind: local
+    languages: [php]
+    values: [argv]
+    calls: [getenv, readline]
+
+  - label: environment, file or console input
+    kind: local
+    languages: [c, cpp]
+    calls: [getenv]
+    writes:
+      - { calls: [fgets, gets, getline], args: [0] }
+      - { calls: [scanf], args: [1, 2, 3] }
+      - { calls: [fscanf, sscanf], args: [2, 3, 4] }
+      - { calls: [read, fread], args: [1, 0] }
+
+  - label: argument or console input
+    kind: local
+    languages: [lua]
+    values: [arg]
+    calls: [io.read, os.getenv, io.stdin.read]
+
+# Results of these calls do not contain the arguments. That includes the content of a file whose
+# name is known, and the output of a program.
+sanitizers:
+  # Minecraft allows letters, digits and `_` in names of players. Ids are UUIDs.
+  - languages: [java, kotlin]
+    calls:
+      - CommandSender.getName
+      - Player.getName
+      - ProxiedPlayer.getName
+      - OfflinePlayer.getName
+      - Command.getName
+      - sender.getName
+      - player.getName
+      - "*.getUniqueId"
+  - languages: [java, kotlin]
+    calls: [FileReader, FileInputStream, "Files.read*", "Files.new*", "Files.lines", Files.list, Files.walk]
+  - languages: [python]
+    calls:
+      - open
+      - io.open
+      - os.listdir
+      - os.walk
+      - os.scandir
+      - os.stat
+      - os.popen
+      - subprocess.run
+      - subprocess.Popen
+      - subprocess.call
+      - subprocess.check_output
+      - subprocess.check_call
+      - subprocess.getoutput
+      - requests.get
+      - requests.post
+      - urllib.request.urlopen
+  - languages: [javascript, typescript]
+    calls: ["fs.readFile*", "fs.readdir*", "fs.stat*", "fs.exists*", fs.createReadStream, child_process.exec, child_process.execSync, child_process.spawn, child_process.spawnSync, fetch, axios.get, axios.post]
+  - languages: [php]
+    calls: [fopen, file_get_contents, file, readfile, scandir, exec, shell_exec, system, curl_init]
+  - languages: [go]
+    calls: [os.Open, os.OpenFile, os.ReadFile, os.ReadDir, ioutil.ReadFile, exec.Command, http.Get]
+  - languages: [csharp]
+    calls: ["File.Read*", "File.Open*", FileStream, StreamReader, Directory.GetFiles, Process.Start]
+  - languages: [rust]
+    calls: [File.open, fs.read, fs.read_to_string, fs.read_dir, Command.new]
+  - languages: [c, cpp]
+    calls: [fopen, open, popen, opendir]
+  - languages: [lua]
+    calls: [io.open, io.popen]
+  - languages: [java, kotlin]
+    calls: ["UUID.fromString", "Integer.parseInt", "Integer.valueOf", "Long.parseLong", "Long.valueOf"]
+  - languages: [python]
+    calls: [int, float, bool, uuid.UUID]
+  - languages: [javascript, typescript]
+    calls: [Number, parseInt, parseFloat, BigInt]
+  - languages: [php]
+    calls: [intval, floatval, count, md5, sha1, hash, password_hash]
+  - languages: [go]
+    calls: [strconv.Atoi, strconv.ParseInt, strconv.ParseBool, strconv.ParseFloat, uuid.Parse]
+  - languages: [csharp]
+    calls: [int.Parse, Guid.Parse, Convert.ToInt32, Convert.ToInt64, long.Parse]
+  - languages: [rust]
+    calls: ["*.parse"]

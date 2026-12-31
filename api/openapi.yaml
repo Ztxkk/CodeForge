@@ -1,0 +1,927 @@
+openapi: 3.1.0
+info:
+  title: CodeForge API
+  version: "1"
+  contact: { name: ZTXk, url: "https://github.com/Ztxkk/CodeForge" }
+  license: { name: Apache-2.0, identifier: Apache-2.0 }
+  description: |
+    Projects, analyses and findings of a CodeForge server. The dashboard uses nothing else.
+
+    **Access.** Public projects can be read by everybody. Users sign in with `POST /session` and
+    send the cookie they receive. Builds send `Authorization: Bearer <token>` with a token of the
+    project, which allows them to upload reports and nothing else. Members see and change their own
+    projects only. Requests that change something
+    and come from another web site are refused.
+
+    **Errors** have the form `{"error": {"code": "not_found", "message": "This project does not
+    exist"}}`. The message can be shown to people, the code is stable. Projects that a visitor may
+    not see are reported as `not_found`.
+
+    **Analyses** are addressed by number or as `latest`. Findings, files and reports are kept for
+    the 10 most recent analyses of a project, source text for the latest one, and the figures of
+    `overview` for the last 500.
+servers:
+  - url: /api/v1
+tags:
+  - name: Server
+  - name: Session
+  - name: Account
+  - name: Projects
+  - name: Analyses
+  - name: Rules
+  - name: Users
+paths:
+  /health:
+    get:
+      tags: [Server]
+      summary: Check that the server and its database work
+      security: []
+      responses:
+        "200":
+          description: The server works
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { status: { const: ok }, version: { type: string } }
+  /openapi.yaml:
+    get:
+      tags: [Server]
+      summary: This description
+      security: []
+      responses:
+        "200": { description: OpenAPI document, content: { application/yaml: {} } }
+  /languages:
+    get:
+      tags: [Server]
+      summary: Supported languages and what is analyzed for each
+      security: []
+      responses:
+        "200":
+          description: Languages
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { $ref: "#/components/schemas/Language" }
+                    name: { type: string }
+                    capabilities:
+                      type: object
+                      description: "`full`, `partial` or `none` per part of the analysis, and `limitations`"
+  /session:
+    get:
+      tags: [Session]
+      summary: Who is signed in
+      security: []
+      responses:
+        "200":
+          description: The current user, or null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { oneOf: [{ $ref: "#/components/schemas/User" }, { type: "null" }] }
+                  local: { type: boolean, description: Local dashboard without accounts }
+                  version: { type: string }
+                  registration: { type: boolean, description: Whether everybody can create an account }
+                  operator: { type: string, description: Who runs the server }
+                  contact: { type: string, description: Email or web address of the operator }
+    post:
+      tags: [Session]
+      summary: Sign in
+      description: After 10 failures from one address, or 20 for one name, further attempts are refused for 15 minutes.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, password]
+              properties: { name: { type: string }, password: { type: string } }
+      responses:
+        "200": { description: Signed in; the cookie is valid for 14 days }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Session]
+      summary: Sign out
+      responses:
+        "204": { description: Signed out }
+  /password:
+    put:
+      tags: [Session]
+      summary: Change the own password and end all own sessions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current, new]
+              properties: { current: { type: string }, new: { type: string, minLength: 10, maxLength: 200 } }
+      responses:
+        "204": { description: Changed }
+        "422": { $ref: "#/components/responses/Error" }
+  /account:
+    get:
+      tags: [Account]
+      summary: Everything that is stored about the own account
+      responses:
+        "200": { description: Account, content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Account]
+      summary: Register and sign in
+      description: |
+        Only if the server offers registration, see `GET /session`. An address can register 3 accounts per day.
+        The address of the visitor is stored for 30 days.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, password, accept_terms]
+              properties:
+                name: { type: string, minLength: 3, maxLength: 30, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$" }
+                email: { type: string, description: Optional }
+                password: { type: string, minLength: 10, maxLength: 200 }
+                accept_terms: { const: true }
+      responses:
+        "201": { description: Registered; the cookie is valid for 14 days }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [Account]
+      summary: Change or remove the own email address
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties: { email: { type: string, description: An empty text removes it }, password: { type: string } }
+      responses:
+        "204": { description: Changed }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Account]
+      summary: Delete the own account with all projects and results
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [password], properties: { password: { type: string } } }
+      responses:
+        "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /account/export:
+    get:
+      tags: [Account]
+      summary: Download the own data as JSON
+      responses:
+        "200": { description: Account and projects, content: { application/json: { schema: { type: object } } } }
+  /account/sessions:
+    delete:
+      tags: [Account]
+      summary: Sign out everywhere
+      responses:
+        "204": { description: All own sessions have ended }
+  /users:
+    get:
+      tags: [Users]
+      summary: Search users (administrators)
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: "Part of the name or email, or the whole id or IP address" }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: Up to 50 users
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: { type: integer }
+                  users: { type: array, items: { $ref: "#/components/schemas/Account" } }
+    post:
+      tags: [Users]
+      summary: Add a user (administrators)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, password, role]
+              properties:
+                name: { type: string, maxLength: 60 }
+                password: { type: string, minLength: 10, maxLength: 200 }
+                role: { $ref: "#/components/schemas/Role" }
+      responses:
+        "201": { description: Added }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /users/{uid}:
+    parameters: [{ $ref: "#/components/parameters/uid" }]
+    get:
+      tags: [Users]
+      summary: Everything that is stored about a user (administrators)
+      responses:
+        "200": { description: User, content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [Users]
+      summary: Change name, email, role or password of a user (administrators)
+      description: Absent fields stay as they are. A new password ends all sessions of the user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 60 }
+                email: { type: string, description: An empty text removes it }
+                role: { $ref: "#/components/schemas/Role" }
+                password: { type: string, minLength: 10, maxLength: 200 }
+      responses:
+        "204": { description: Changed }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Users]
+      summary: Delete all data of a user, including projects and results (administrators)
+      responses:
+        "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Error" }
+  /users/{uid}/sessions:
+    parameters: [{ $ref: "#/components/parameters/uid" }]
+    delete:
+      tags: [Users]
+      summary: Sign a user out everywhere (administrators)
+      responses:
+        "204": { description: All sessions of the user have ended }
+  /users/{uid}/block:
+    parameters: [{ $ref: "#/components/parameters/uid" }]
+    put:
+      tags: [Users]
+      summary: Block a user (administrators)
+      description: Ends all sessions. Neither the password nor upload tokens work until the block is removed.
+      requestBody: { $ref: "#/components/requestBodies/Reason" }
+      responses:
+        "204": { description: Blocked }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Users]
+      summary: Remove the block of a user (administrators)
+      responses:
+        "204": { description: The user can sign in again }
+  /blocked-addresses:
+    get:
+      tags: [Users]
+      summary: List blocked IP addresses (administrators)
+      responses:
+        "200":
+          description: Blocks, latest first. They end after a year
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    address: { type: string }
+                    reason: { type: string }
+                    created_at: { type: string, format: date-time }
+  /blocked-addresses/{address}:
+    parameters:
+      - { name: address, in: path, required: true, schema: { type: string }, description: "IPv4 address, or IPv6 address, which stands for its /64 network" }
+    put:
+      tags: [Users]
+      summary: Refuse all requests of an address (administrators)
+      requestBody: { $ref: "#/components/requestBodies/Reason" }
+      responses:
+        "204": { description: Blocked }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Users]
+      summary: Allow requests of an address again (administrators)
+      responses:
+        "204": { description: Allowed }
+        "404": { $ref: "#/components/responses/Error" }
+  /rules:
+    get:
+      tags: [Rules]
+      summary: Rules that apply on this server, including those of stored packs
+      security: []
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Rule" } }
+  /packs:
+    get:
+      tags: [Rules]
+      summary: List the rule packs of this server (administrators)
+      responses:
+        "200":
+          description: Packs
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    content: { type: string, description: YAML }
+                    updated_at: { type: string, format: date-time }
+  /packs/{name}:
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9._-]{1,60}$" } }
+    put:
+      tags: [Rules]
+      summary: Add or replace a rule pack (administrators)
+      description: The pack is checked and its examples are run first. Rules apply from the next analysis on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties: { content: { type: string, description: YAML } }
+      responses:
+        "200": { description: Saved; answers with the number of rules and examples }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Rules]
+      summary: Delete a rule pack (administrators)
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
+  /projects:
+    get:
+      tags: [Projects]
+      summary: List visible projects with their latest analysis
+      security: []
+      responses:
+        "200":
+          description: Projects
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Project" } }
+    post:
+      tags: [Projects]
+      summary: Add a project (administrators and members)
+      description: Members can have 10 projects. Their analyses and reports are limited in size, time and number.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ProjectSettings"
+                - type: object
+                  properties:
+                    slug: { type: string, description: "Short name for addresses [default: derived from the name]" }
+      responses:
+        "201": { description: Added, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /projects/{slug}:
+    parameters: [{ $ref: "#/components/parameters/slug" }]
+    get:
+      tags: [Projects]
+      summary: Show a project with its latest analysis
+      security: []
+      responses:
+        "200": { description: Project, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [Projects]
+      summary: Change the settings of a project (owner and administrators)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ProjectSettings" } } }
+      responses:
+        "200": { description: Changed, content: { application/json: { schema: { $ref: "#/components/schemas/Project" } } } }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Projects]
+      summary: Delete a project with its history, reviews and tokens (owner and administrators)
+      responses:
+        "204": { description: Deleted }
+        "409": { $ref: "#/components/responses/Error" }
+  /projects/{slug}/tokens:
+    parameters: [{ $ref: "#/components/parameters/slug" }]
+    get:
+      tags: [Projects]
+      summary: List the upload tokens of a project (owner and administrators)
+      responses:
+        "200":
+          description: Tokens without their secrets
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Token" } }
+    post:
+      tags: [Projects]
+      summary: Create an upload token (owner and administrators)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string, maxLength: 100 } } }
+      responses:
+        "201":
+          description: The token. The secret is shown only here
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { token: { $ref: "#/components/schemas/Token" }, secret: { type: string } }
+  /projects/{slug}/tokens/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/slug" }
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    delete:
+      tags: [Projects]
+      summary: Revoke an upload token (owner and administrators)
+      responses:
+        "204": { description: Revoked }
+        "404": { $ref: "#/components/responses/Error" }
+  /projects/{slug}/reviews:
+    parameters: [{ $ref: "#/components/parameters/slug" }]
+    get:
+      tags: [Projects]
+      summary: List accepted findings (owner, viewers and administrators)
+      responses:
+        "200":
+          description: Reviews
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    fingerprint: { type: string }
+                    reason: { type: string }
+                    author: { type: string }
+                    created_at: { type: string, format: date-time }
+  /projects/{slug}/reviews/{fingerprint}:
+    parameters:
+      - { $ref: "#/components/parameters/slug" }
+      - { $ref: "#/components/parameters/fingerprint" }
+    put:
+      tags: [Projects]
+      summary: Accept a finding of the latest analysis (owner and administrators)
+      description: The finding counts as suppressed from now on, also in later analyses. Ratings and quality gate follow.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, maxLength: 1000 } } }
+      responses:
+        "204": { description: Accepted }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Projects]
+      summary: Take an acceptance back (owner and administrators)
+      responses:
+        "204": { description: The finding is open again }
+        "404": { $ref: "#/components/responses/Error" }
+  /projects/{slug}/folder:
+    parameters: [{ $ref: "#/components/parameters/slug" }]
+    post:
+      tags: [Analyses]
+      summary: Upload the files of a folder and analyze them (owner and administrators)
+      description: |
+        For projects with the source `folder`. The files are read, never run, and deleted after the analysis; the
+        source code stays with the results as for repositories. A path that leads out of the folder stops the
+        upload. Up to 20,000 files, and 30 MB of source code for projects of members.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  items:
+                    type: object
+                    required: [path, content]
+                    properties:
+                      path: { type: string, description: "Relative to the folder, with `/` between the parts" }
+                      content: { type: string }
+      responses:
+        "202": { description: Started, content: { application/json: { schema: { type: object, properties: { id: { type: integer } } } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /projects/{slug}/reports:
+    parameters: [{ $ref: "#/components/parameters/slug" }]
+    post:
+      tags: [Analyses]
+      summary: Upload a JSON report (upload token, owner or administrators)
+      description: |
+        Accepts the output of `codeforge scan --format json`, up to 64 MB, or 16 MB for
+        projects of members. `codeforge scan --upload`
+        does this. Reviews of the project are applied and the report is compared with the one before.
+      parameters:
+        - { name: revision, in: query, schema: { type: string, maxLength: 100 }, description: Commit of the analyzed code }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object } } }
+      responses:
+        "201":
+          description: Stored
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: integer }, gate_passed: { type: boolean } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /projects/{slug}/analyses:
+    parameters: [{ $ref: "#/components/parameters/slug" }]
+    get:
+      tags: [Analyses]
+      summary: History of a project, latest first, up to 200 analyses
+      security: []
+      responses:
+        "200":
+          description: Analyses
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Analysis" } }
+    post:
+      tags: [Analyses]
+      summary: Analyze the repository of the project now (owner and administrators)
+      responses:
+        "202": { description: Started, content: { application/json: { schema: { type: object, properties: { id: { type: integer } } } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /projects/{slug}/analyses/{id}:
+    parameters: [{ $ref: "#/components/parameters/slug" }, { $ref: "#/components/parameters/analysis" }]
+    get:
+      tags: [Analyses]
+      summary: Report without findings, files and dependency graph
+      security: []
+      responses:
+        "200":
+          description: Report. Lists of remarks and fixed findings end after 200 entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  analysis: { $ref: "#/components/schemas/Analysis" }
+                  report: { type: object }
+                  diagnostics_total: { type: integer }
+                  graph_size:
+                    type: object
+                    properties: { nodes: { type: integer }, edges: { type: integer }, cycles: { type: integer } }
+        "404": { $ref: "#/components/responses/Error" }
+  /projects/{slug}/analyses/{id}/findings:
+    parameters: [{ $ref: "#/components/parameters/slug" }, { $ref: "#/components/parameters/analysis" }]
+    get:
+      tags: [Analyses]
+      summary: Search findings
+      description: Parameters that take several values separate them with commas.
+      security: []
+      parameters:
+        - { name: state, in: query, schema: { enum: [open, new, suppressed, all], default: open } }
+        - { name: severity, in: query, schema: { type: string }, example: "critical,high" }
+        - { name: domain, in: query, schema: { type: string }, example: security }
+        - { name: category, in: query, schema: { type: string }, example: "injection,secrets" }
+        - { name: assessment, in: query, schema: { type: string }, example: confirmed }
+        - { name: language, in: query, schema: { type: string }, example: python }
+        - { name: rule, in: query, schema: { type: string }, example: CF-S0101 }
+        - { name: path, in: query, schema: { type: string }, description: A file or a directory }
+        - { name: q, in: query, schema: { type: string }, description: "Words in path, title, rule or message" }
+        - { name: sort, in: query, schema: { enum: [severity, location, rule], default: severity } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+      responses:
+        "200":
+          description: One page of findings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: { type: integer }
+                  findings: { type: array, items: { $ref: "#/components/schemas/FindingRow" } }
+                  facets:
+                    type: object
+                    description: Number of findings per value. Each facet ignores its own parameter
+                    additionalProperties: { type: object, additionalProperties: { type: integer } }
+        "422": { $ref: "#/components/responses/Error" }
+  /projects/{slug}/analyses/{id}/findings/{fingerprint}:
+    parameters:
+      - { $ref: "#/components/parameters/slug" }
+      - { $ref: "#/components/parameters/analysis" }
+      - { $ref: "#/components/parameters/fingerprint" }
+    get:
+      tags: [Analyses]
+      summary: Finding with code excerpt, evidence and remediation
+      security: []
+      responses:
+        "200": { description: Finding, content: { application/json: { schema: { $ref: "#/components/schemas/Finding" } } } }
+        "404": { $ref: "#/components/responses/Error" }
+  /projects/{slug}/analyses/{id}/files:
+    parameters: [{ $ref: "#/components/parameters/slug" }, { $ref: "#/components/parameters/analysis" }]
+    get:
+      tags: [Analyses]
+      summary: Analyzed files with their measures
+      security: []
+      responses:
+        "200":
+          description: Files in alphabetical order
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/File" } }
+  /projects/{slug}/analyses/{id}/source:
+    parameters:
+      - { $ref: "#/components/parameters/slug" }
+      - { $ref: "#/components/parameters/analysis" }
+      - { name: path, in: query, required: true, schema: { type: string } }
+    get:
+      tags: [Analyses]
+      summary: Highlighted text of a file and its findings
+      security: []
+      responses:
+        "200":
+          description: Source
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  path: { type: string }
+                  language: { oneOf: [{ $ref: "#/components/schemas/Language" }, { type: "null" }] }
+                  lines:
+                    description: Lines of `[text, class]` pieces, or null when the text is not stored
+                    type: [array, "null"]
+                  findings: { type: array, items: { $ref: "#/components/schemas/Finding" } }
+        "404": { $ref: "#/components/responses/Error" }
+  /projects/{slug}/analyses/{id}/graph:
+    parameters: [{ $ref: "#/components/parameters/slug" }, { $ref: "#/components/parameters/analysis" }]
+    get:
+      tags: [Analyses]
+      summary: Modules, the dependencies between them, and cycles
+      security: []
+      responses:
+        "200":
+          description: Graph
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nodes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        language: { $ref: "#/components/schemas/Language" }
+                        files: { type: array, items: { type: string } }
+                  edges:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        from: { type: string }
+                        to: { type: string }
+                        weight: { type: integer, description: Number of imports }
+                        deferred: { type: boolean, description: Only types or imports inside functions }
+                  cycles: { type: array, items: { type: array, items: { type: string } } }
+                  external: { type: array, items: { type: object, properties: { name: { type: string }, uses: { type: integer } } } }
+  /projects/{slug}/analyses/{id}/report:
+    parameters:
+      - { $ref: "#/components/parameters/slug" }
+      - { $ref: "#/components/parameters/analysis" }
+      - { name: format, in: query, required: true, schema: { enum: [json, sarif, csv, markdown, html] } }
+    get:
+      tags: [Analyses]
+      summary: Download the complete report
+      security: []
+      responses:
+        "200": { description: The report as a file }
+        "422": { $ref: "#/components/responses/Error" }
+security:
+  - session: []
+  - token: []
+components:
+  securitySchemes:
+    session: { type: apiKey, in: cookie, name: __Host-codeforge_session }
+    token: { type: http, scheme: bearer }
+  parameters:
+    uid: { name: uid, in: path, required: true, schema: { type: integer }, description: Id of the user }
+    slug: { name: slug, in: path, required: true, schema: { type: string }, description: Short name of the project }
+    analysis: { name: id, in: path, required: true, schema: { type: string }, description: Number of the analysis or `latest` }
+    fingerprint: { name: fingerprint, in: path, required: true, schema: { type: string }, description: Identity of the finding }
+  requestBodies:
+    Reason:
+      required: true
+      content:
+        application/json:
+          schema: { type: object, required: [reason], properties: { reason: { type: string, maxLength: 500 } } }
+  responses:
+    Error:
+      description: The request was refused
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties: { code: { type: string }, message: { type: string } }
+  schemas:
+    Role: { enum: [admin, viewer, member] }
+    Severity: { enum: [info, low, medium, high, critical] }
+    Confidence: { enum: [low, medium, high] }
+    Rating: { enum: [A, B, C, D, E, null] }
+    Language: { enum: [java, kotlin, python, javascript, typescript, c, cpp, csharp, go, rust, php, lua, sql] }
+    User:
+      type: object
+      properties:
+        name: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        created_at: { type: string, format: date-time }
+    Account:
+      type: object
+      properties:
+        uid: { type: integer }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        email: { type: [string, "null"], description: Not verified }
+        created_at: { type: string, format: date-time }
+        created_ip: { type: [string, "null"], description: Address of the registration, erased after 30 days }
+        last_ip: { type: [string, "null"], description: Address of the last sign-in, erased after 30 days }
+        last_sign_in_at: { type: [string, "null"], format: date-time }
+        terms_accepted_at: { type: [string, "null"], format: date-time }
+        blocked_at: { type: [string, "null"], format: date-time }
+        block_reason: { type: [string, "null"] }
+        sessions: { type: integer, description: Number of places where the user is signed in }
+        projects: { type: integer }
+    Token:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+    Source:
+      oneOf:
+        - { type: object, properties: { kind: { const: upload } }, description: Reports come from builds }
+        - type: object
+          description: Public repository, cloned by the server
+          properties: { kind: { const: git }, url: { type: string, format: uri }, branch: { type: string } }
+        - { type: object, properties: { kind: { const: folder } }, description: Folder that is uploaded for each analysis }
+        - type: object
+          description: Directory on the computer of the server; only created by the command line
+          properties: { kind: { const: directory }, path: { type: string } }
+    ProjectSettings:
+      type: object
+      required: [name, source]
+      properties:
+        name: { type: string, maxLength: 100 }
+        source: { $ref: "#/components/schemas/Source" }
+        public: { type: boolean, default: false, description: "Everybody can read results and source code" }
+        config: { type: string, description: "Text of a codeforge.toml that replaces the one of the repository" }
+    Project:
+      allOf:
+        - $ref: "#/components/schemas/ProjectSettings"
+        - type: object
+          properties:
+            slug: { type: string }
+            created_at: { type: string, format: date-time }
+            latest: { oneOf: [{ $ref: "#/components/schemas/Analysis" }, { type: "null" }] }
+            progress: { type: [string, "null"], description: What a running analysis is doing }
+            can_manage: { type: boolean, description: Whether the visitor may change the project }
+            owner: { type: [string, "null"], description: "Member it belongs to; only shown to those who may change it" }
+    Analysis:
+      type: object
+      properties:
+        id: { type: integer }
+        status: { enum: [queued, running, done, failed] }
+        created_at: { type: string, format: date-time }
+        revision: { type: [string, "null"] }
+        error: { type: [string, "null"] }
+        detailed: { type: boolean, description: Whether findings and files are still stored }
+        overview:
+          description: Figures of a finished analysis
+          type: [object, "null"]
+          properties:
+            summary: { type: object }
+            ratings:
+              type: object
+              properties:
+                security: { $ref: "#/components/schemas/Rating" }
+                reliability: { $ref: "#/components/schemas/Rating" }
+                maintainability: { $ref: "#/components/schemas/Rating" }
+            gate: { type: object, properties: { passed: { type: boolean }, conditions: { type: array } } }
+            languages: { type: array }
+            changes: { type: [array, "null"], description: Number of new and of fixed findings }
+    FindingRow:
+      type: object
+      properties:
+        fingerprint: { type: string }
+        rule_id: { type: string }
+        title: { type: string }
+        message: { type: string }
+        severity: { $ref: "#/components/schemas/Severity" }
+        confidence: { $ref: "#/components/schemas/Confidence" }
+        assessment: { enum: [confirmed, potential] }
+        domain: { enum: [security, reliability, maintainability] }
+        category: { type: string }
+        path: { type: string }
+        line: { type: integer }
+        open: { type: boolean }
+        new: { type: boolean }
+    Location:
+      type: object
+      properties:
+        path: { type: string }
+        start_line: { type: integer }
+        start_column: { type: integer }
+        end_line: { type: integer }
+        end_column: { type: integer }
+    Finding:
+      type: object
+      properties:
+        rule_id: { type: string }
+        title: { type: string }
+        message: { type: string }
+        severity: { $ref: "#/components/schemas/Severity" }
+        confidence: { $ref: "#/components/schemas/Confidence" }
+        assessment: { enum: [confirmed, potential] }
+        category: { type: string }
+        domain: { type: string }
+        cwe: { type: string }
+        location: { $ref: "#/components/schemas/Location" }
+        snippet: { type: object, properties: { start_line: { type: integer }, lines: { type: array, items: { type: string } } } }
+        evidence:
+          type: array
+          items:
+            type: object
+            properties:
+              location: { $ref: "#/components/schemas/Location" }
+              message: { type: string }
+              code: { type: string }
+        remediation: { type: string }
+        effort_minutes: { type: integer }
+        fingerprint: { type: string }
+        suppression:
+          type: object
+          properties: { kind: { enum: [inline, config, review] }, reason: { type: string } }
+    File:
+      type: object
+      properties:
+        path: { type: string }
+        language: { $ref: "#/components/schemas/Language" }
+        lines: { type: integer }
+        code_lines: { type: integer }
+        comment_lines: { type: integer }
+        functions: { type: integer }
+        cyclomatic: { type: integer }
+        cognitive: { type: integer }
+        duplicated_lines: { type: integer }
+        findings: { type: integer }
+        has_source: { type: boolean }
+    Rule:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        severity: { $ref: "#/components/schemas/Severity" }
+        confidence: { $ref: "#/components/schemas/Confidence" }
+        assessment: { enum: [confirmed, potential] }
+        category: { type: string }
+        domain: { type: string }
+        cwe: { type: [string, "null"] }
+        languages: { type: array, items: { $ref: "#/components/schemas/Language" } }
+        message: { type: string }
+        remediation: { type: string }
+        detection: { type: string }
+        pack: { type: string }
+        enabled: { type: boolean }
+        examples: { type: array }

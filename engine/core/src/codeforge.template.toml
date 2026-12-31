@@ -1,0 +1,43 @@
+# CodeForge configuration. Every key is optional; the values shown are the defaults.
+
+[project]
+# name = "my-project"            # defaults to the directory name
+
+[analysis]
+languages = []                   # e.g. ["java", "python"]; empty analyses every supported language
+exclude = []                     # extra glob patterns, e.g. ["**/generated/**"]
+default_excludes = true          # skip node_modules, target, build, vendor, *.min.js, ...
+respect_gitignore = true
+max_file_size_kb = 1024
+threads = 0                      # 0 = all available cores
+cache = true                     # reuse results of unchanged files (.codeforge/cache)
+
+[thresholds]
+cyclomatic_complexity = 15
+cognitive_complexity = 20
+function_lines = 100
+parameters = 7
+nesting_depth = 5
+file_lines = 1000
+type_methods = 40
+duplicate_tokens = 100
+duplicate_lines = 10
+
+[rules]
+packs = []                       # additional YAML rule packs, relative to this file
+disabled = []                    # e.g. ["CF-M0601"]
+
+# [rules.severity]
+# "CF-S0103" = "medium"
+
+# Documented exceptions. `reason` is mandatory and shown in reports.
+# [[rules.exclude]]
+# rule = "CF-S0501"
+# paths = ["tests/**"]
+# reason = "Test fixtures contain dummy credentials"
+
+[gate]
+fail_on = "high"                 # info | low | medium | high | critical
+min_confidence = "medium"        # low | medium | high
+# max_duplication_percent = 5.0
+new_findings_only = false        # with --baseline: ignore findings that already existed

@@ -1,0 +1,1759 @@
+schema: 1
+pack:
+  id: codeforge-security
+  name: CodeForge security rules
+  version: 1.0.0
+  description: Injection, cryptography, secrets, unsafe APIs, configuration, authentication and authorization.
+
+rules:
+  # ==== injection =========================================================================
+  - id: CF-S0101
+    title: SQL injection
+    severity: critical
+    confidence: high
+    assessment: confirmed
+    category: injection
+    cwe: CWE-89
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, rust, c, cpp, lua]
+    message: "Untrusted data ({source}) becomes part of the SQL statement passed to `{sink}`. An attacker can change the meaning of the query."
+    remediation: Use a parameterized query or prepared statement and pass the value as a bound parameter. Validate identifiers such as column names against an allow-list.
+    effort: 30
+    match:
+      - taint:
+          # Table prefixes and schema names often come from the configuration. CF-S0110 covers
+          # statements that are assembled from other variables.
+          sources: [remote]
+          sinks:
+            - languages: [java, kotlin]
+              calls:
+                - "*.executeQuery"
+                - "*.executeUpdate"
+                - "*.executeLargeUpdate"
+                - "Statement.execute"
+                - "*.addBatch"
+                - "*.prepareStatement"
+                - "*.prepareCall"
+                - "*.createNativeQuery"
+                - "*.createQuery"
+                - "*.createSQLQuery"
+                - "*.nativeQuery"
+                - "JdbcTemplate.query*"
+                - "JdbcTemplate.update"
+                - "JdbcTemplate.execute"
+                - "jdbcTemplate.query*"
+                - "jdbcTemplate.update"
+                - "jdbcTemplate.execute"
+                - "*.rawQuery"
+                - "*.execSQL"
+              args: [0]
+            - languages: [python]
+              calls: ["*.execute", "*.executemany", "*.executescript", "*.raw", "*.read_sql", "*.read_sql_query", "sqlalchemy.text"]
+              args: [0]
+            - languages: [javascript, typescript]
+              calls:
+                - "*.query"
+                - "*.execute"
+                - "*.raw"
+                - "*.$queryRawUnsafe"
+                - "*.$executeRawUnsafe"
+                - "db.all"
+                - "db.get"
+                - "db.run"
+                - "db.exec"
+              args: [0]
+            - languages: [csharp]
+              calls: [SqlCommand, MySqlCommand, NpgsqlCommand, SqliteCommand, OracleCommand, SqlDataAdapter, "*.FromSqlRaw", "*.ExecuteSqlRaw", "*.ExecuteSqlCommand", "*.SqlQuery"]
+              args: [0]
+              assign: ["*.CommandText"]
+            - languages: [go]
+              calls: ["*.Query", "*.QueryRow", "*.Exec", "*.Prepare", "*.Raw"]
+              args: [0]
+            - languages: [go]
+              calls: ["*.QueryContext", "*.QueryRowContext", "*.ExecContext", "*.PrepareContext"]
+              args: [1]
+            - languages: [php]
+              calls: [mysql_query, pg_query, sqlite_query, "*.query", "*.exec", "*.prepare", "*.multi_query", "*.whereRaw", "*.selectRaw", "DB.raw", "DB.select", "DB.statement"]
+              args: [0]
+            - languages: [php]
+              calls: [mysqli_query, mysqli_multi_query, mysqli_prepare, pg_query]
+              args: [1]
+            - languages: [rust]
+              calls: ["sqlx.query", "sqlx.query_as", "diesel.sql_query", "*.execute_batch", "*.batch_execute", "*.simple_query"]
+              args: [0]
+            - languages: [c, cpp]
+              calls: [mysql_query, mysql_real_query, sqlite3_exec, sqlite3_prepare_v2, PQexec]
+              args: [1]
+            - languages: [lua]
+              calls: ["*.query", "*.execute", "*.exec"]
+              args: [0]
+          sanitizers:
+            - "*.quote"
+            - "*.escape"
+            - "*.escapeId"
+            - mysqli_real_escape_string
+            - mysql_real_escape_string
+            - "*.real_escape_string"
+            - pg_escape_string
+            - pg_escape_literal
+            - "ngx.quote_sql_str"
+    tests:
+      - language: java
+        bad: |
+          class A { void f(HttpServletRequest request, Statement st) {
+            String id = request.getParameter("id");
+            st.executeQuery("SELECT * FROM users WHERE id = '" + id + "'"); } }
+        good: |
+          class A { void f(HttpServletRequest request, Connection c) {
+            PreparedStatement st = c.prepareStatement("SELECT * FROM users WHERE id = ?");
+            st.setString(1, request.getParameter("id")); st.executeQuery(); } }
+      - language: python
+        bad: |
+          def f(cur):
+              cur.execute("SELECT * FROM u WHERE n = '%s'" % request.args.get("n"))
+        good: |
+          def f(cur):
+              cur.execute("SELECT * FROM u WHERE n = %s", (request.args.get("n"),))
+      - language: javascript
+        bad: "app.get('/', (req, res) => { db.query(`SELECT * FROM u WHERE id = ${req.query.id}`); });"
+        good: "app.get('/', (req, res) => { db.query('SELECT * FROM u WHERE id = ?', [req.query.id]); });"
+      - language: php
+        bad: "<?php $id = $_GET['id']; mysqli_query($c, \"SELECT * FROM u WHERE id = $id\");"
+        good: "<?php $id = (int)$_GET['id']; mysqli_query($c, \"SELECT * FROM u WHERE id = $id\");"
+      - language: go
+        bad: |
+          package p
+          func f(w http.ResponseWriter, r *http.Request) { db.Query("SELECT * FROM u WHERE id = " + r.URL.Query().Get("id")) }
+        good: |
+          package p
+          func f(w http.ResponseWriter, r *http.Request) { db.Query("SELECT * FROM u WHERE id = ?", r.URL.Query().Get("id")) }
+      - language: csharp
+        bad: |
+          class A { void F([FromQuery] string q) { var c = new SqlCommand("SELECT * FROM u WHERE n = '" + q + "'", conn); } }
+        good: |
+          class A { void F([FromQuery] string q) { var c = new SqlCommand("SELECT * FROM u WHERE n = @n", conn); c.Parameters.AddWithValue("@n", q); } }
+
+  - id: CF-S0102
+    title: OS command injection
+    severity: critical
+    confidence: high
+    assessment: confirmed
+    category: injection
+    cwe: CWE-78
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, rust, c, cpp, lua]
+    message: "Untrusted data ({source}) reaches the command executed by `{sink}`. An attacker can run arbitrary commands."
+    remediation: Do not build command lines from input. Call the program without a shell, pass arguments as a list, and restrict values with an allow-list.
+    effort: 30
+    match:
+      - taint:
+          sinks:
+            - languages: [java, kotlin]
+              calls: ["Runtime.exec", "*.getRuntime().exec"]
+            - languages: [python]
+              calls: [os.system, os.popen, subprocess.getoutput, subprocess.getstatusoutput, commands.getoutput, asyncio.create_subprocess_shell]
+              args: [0]
+            # Without a shell, arguments cannot start other programs.
+            - languages: [python]
+              calls: [subprocess.run, subprocess.call, subprocess.Popen, subprocess.check_output, subprocess.check_call]
+              args: [0]
+              names: [args]
+              when: [{ name: shell, matches: "^true$" }]
+            - languages: [javascript, typescript]
+              calls: [child_process.exec, child_process.execSync, "execa.command", "shelljs.exec"]
+              args: [0]
+            - languages: [javascript, typescript]
+              calls: [child_process.spawn, child_process.spawnSync, child_process.execFile]
+              args: [0, 1]
+              when: [{ name: shell, matches: "^true$" }]
+            - languages: [go]
+              calls: [exec.Command]
+              args: [2]
+              when: [{ index: 0, matches: "(^|/)(sh|bash|zsh|cmd|powershell)(\\.exe)?$" }]
+            - languages: [go]
+              calls: [exec.CommandContext]
+              args: [3]
+              when: [{ index: 1, matches: "(^|/)(sh|bash|zsh|cmd|powershell)(\\.exe)?$" }]
+            - languages: [php]
+              calls: [exec, shell_exec, system, passthru, popen, proc_open, pcntl_exec]
+              args: [0]
+            - languages: [c, cpp]
+              calls: [system, popen]
+            - languages: [lua]
+              calls: [os.execute, io.popen]
+              args: [0]
+          sanitizers: [shlex.quote, pipes.quote, escapeshellarg, escapeshellcmd]
+      # Without a shell the input selects the program. Users who start a tool may do that,
+      # remote parties must not.
+      - taint:
+          sources: [remote]
+          sinks:
+            - languages: [java, kotlin]
+              calls: [ProcessBuilder, "ProcessBuilder.command"]
+            - languages: [javascript, typescript]
+              calls: [child_process.spawn, child_process.spawnSync, child_process.execFile]
+              args: [0]
+            - languages: [csharp]
+              calls: [Process.Start, ProcessStartInfo]
+              assign: ["*.Arguments", "*.FileName"]
+            - languages: [go]
+              calls: [exec.Command]
+              args: [0]
+            - languages: [go]
+              calls: [exec.CommandContext]
+              args: [1]
+            - languages: [rust]
+              calls: [Command.new]
+            - languages: [c, cpp]
+              calls: [execl, execlp, execle, execv, execvp]
+    tests:
+      - language: python
+        bad: |
+          import os
+          def f():
+              os.system("ping " + request.args["host"])
+        good: |
+          import os, shlex
+          def f():
+              os.system("ping " + shlex.quote(request.args["host"]))
+      - language: python
+        bad: |
+          import subprocess
+          def f():
+              subprocess.run("ping " + request.args["host"], shell=True)
+        good: |
+          import subprocess
+          def f():
+              subprocess.run(["ping", request.args["host"]])
+      - language: go
+        bad: |
+          package p
+          func f(r *http.Request) { exec.Command("sh", "-c", "ping " + r.FormValue("h")).Run() }
+        good: |
+          package p
+          func f(r *http.Request) { exec.Command("ping", r.FormValue("h")).Run() }
+      - language: javascript
+        bad: "const { exec } = require('child_process'); app.get('/', (req) => { exec('ls ' + req.query.dir); });"
+        good: "const re = /a/; app.get('/', (req) => { re.exec(req.query.dir); });"
+      - language: php
+        bad: "<?php system('ls ' . $_GET['d']);"
+        good: "<?php system('ls ' . escapeshellarg($_GET['d']));"
+      - language: c
+        bad: "int main(int argc, char **argv) { char cmd[99]; sprintf(cmd, \"ls %s\", argv[1]); system(cmd); return 0; }"
+        good: "int main(int argc, char **argv) { system(\"ls\"); return 0; }"
+
+  - id: CF-S0103
+    title: Code injection
+    severity: critical
+    confidence: high
+    assessment: confirmed
+    category: injection
+    cwe: CWE-95
+    languages: [java, kotlin, python, javascript, typescript, csharp, php, lua]
+    message: "Untrusted data ({source}) is executed as code by `{sink}`."
+    remediation: Remove the dynamic evaluation. Parse data with a data format such as JSON, or map the input to a fixed set of operations.
+    effort: 60
+    match:
+      - taint:
+          sinks:
+            - languages: [python]
+              calls: [eval, exec, compile, builtins.eval]
+              args: [0]
+            - languages: [javascript, typescript]
+              calls: [eval, Function, vm.runInNewContext, vm.runInThisContext, vm.runInContext, setTimeout, setInterval]
+              args: [0]
+            - languages: [php]
+              calls: [eval, assert, create_function, call_user_func, call_user_func_array]
+              args: [0]
+            - languages: [php]
+              calls: [include, include_once, require, require_once]
+            - languages: [java, kotlin]
+              calls: [ScriptEngine.eval, "*.parseExpression", GroovyShell.evaluate]
+              args: [0]
+            - languages: [csharp]
+              calls: [CSharpScript.EvaluateAsync, CSharpScript.RunAsync]
+              args: [0]
+            - languages: [lua]
+              calls: [load, loadstring, dofile, loadfile]
+              args: [0]
+    tests:
+      - language: python
+        bad: "def f():\n    return eval(request.args['x'])\n"
+        good: "def f(model):\n    model.eval(request.args['x'])\n    return eval('1 + 1')\n"
+      - language: php
+        bad: "<?php include $_GET['page'] . '.php';"
+        good: "<?php $p = $_GET['page']; if (!in_array($p, ['a', 'b'])) { exit(1); } include $p . '.php';"
+
+  - id: CF-S0104
+    title: Path traversal
+    severity: high
+    confidence: high
+    assessment: confirmed
+    category: injection
+    cwe: CWE-22
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, rust, c, cpp]
+    message: "Untrusted data ({source}) determines the file accessed by `{sink}`. Values such as `../../etc/passwd` escape the intended directory."
+    remediation: Reduce the value to a file name, resolve the final path and verify that it is still inside the allowed directory before opening it.
+    effort: 30
+    match:
+      - taint:
+          sources: [remote]
+          sinks:
+            - languages: [java, kotlin]
+              calls: [File, FileInputStream, FileOutputStream, FileReader, FileWriter, RandomAccessFile, "Files.new*", "Files.read*", "Files.write*", Files.copy, Files.delete, Paths.get, Path.of]
+            - languages: [python]
+              calls: [open, io.open, os.remove, os.unlink, os.rmdir, os.listdir, shutil.rmtree, shutil.copy, shutil.move, flask.send_file, send_file, pathlib.Path]
+              args: [0]
+            - languages: [javascript, typescript]
+              calls: ["fs.readFile*", "fs.writeFile*", "fs.unlink*", "fs.readdir*", "fs.rm*", "fs.appendFile*", fs.createReadStream, fs.createWriteStream, "fs.promises.readFile", "fs.promises.writeFile", "fs.promises.unlink", "fs.promises.rm", "res.sendFile", "res.download"]
+              args: [0]
+            - languages: [csharp]
+              calls: ["File.Read*", "File.Write*", "File.Open*", File.Delete, File.Copy, File.Move, FileStream, StreamReader, StreamWriter, Directory.GetFiles, Directory.Delete]
+              args: [0]
+            - languages: [go]
+              calls: [os.Open, os.OpenFile, os.Create, os.ReadFile, os.WriteFile, os.Remove, os.RemoveAll, ioutil.ReadFile, ioutil.WriteFile]
+              args: [0]
+            - languages: [go]
+              calls: [http.ServeFile]
+              args: [2]
+            - languages: [php]
+              calls: [fopen, file_get_contents, file_put_contents, readfile, unlink, file, copy, rename, rmdir, scandir, move_uploaded_file]
+            - languages: [rust]
+              calls: [File.open, File.create, fs.read, fs.read_to_string, fs.write, fs.remove_file, fs.remove_dir_all]
+              args: [0]
+            - languages: [c, cpp]
+              calls: [fopen, open, unlink, remove, opendir]
+              args: [0]
+          sanitizers: [os.path.basename, werkzeug.utils.secure_filename, secure_filename, path.basename, basename, filepath.Base, path.Base, Path.GetFileName, FilenameUtils.getName, realpath]
+    tests:
+      - language: python
+        bad: "def f():\n    return open('data/' + request.args['f']).read()\n"
+        good: "import os\ndef f():\n    with open('data/' + os.path.basename(request.args['f'])) as h:\n        return h.read()\n"
+      - language: java
+        bad: "import java.io.File; class A { void f(@RequestParam String name) { File x = new File(\"/data/\" + name); } }"
+        good: "class A { void f(@RequestParam String name) { File x = new File(\"/data/\" + FilenameUtils.getName(name)); } }"
+      - language: java
+        bad: |
+          import java.io.File;
+          class A { boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+            return new File(getDataFolder(), args[0] + ".yml").delete(); } }
+        good: |
+          import java.io.File;
+          class A { boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+            return new File(getDataFolder(), ((Player) sender).getUniqueId() + ".yml").delete(); } }
+      - language: java
+        bad: |
+          import java.io.File;
+          class A { void onCommand(CommandSender sender, Command command, String label, String[] args) {
+            String id = args[0];
+            Shop shop = shops.get(id);
+            if (shop == null) { new File("shops", id).delete(); } } }
+        good: |
+          import java.io.File;
+          class A { void onCommand(CommandSender sender, Command command, String label, String[] args) {
+            String id = args[0];
+            Shop shop = shops.get(id);
+            if (shop == null) { return; }
+            new File("shops", id).delete(); } }
+
+  - id: CF-S0105
+    title: Server-side request forgery
+    severity: high
+    confidence: medium
+    assessment: confirmed
+    category: injection
+    cwe: CWE-918
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php]
+    message: "Untrusted data ({source}) determines the address requested by `{sink}`. An attacker can reach internal services."
+    remediation: Compare the host with an allow-list and reject private and link-local addresses after name resolution.
+    effort: 45
+    match:
+      - taint:
+          sources: [remote]
+          sinks:
+            - languages: [java, kotlin]
+              calls: [URL, "*.openConnection", "RestTemplate.getForObject", "RestTemplate.getForEntity", "RestTemplate.postForObject", "restTemplate.getForObject", "restTemplate.getForEntity", HttpGet, HttpPost, URI.create]
+              args: [0]
+            - languages: [python]
+              calls: [requests.get, requests.post, requests.put, requests.delete, requests.head, requests.request, urllib.request.urlopen, urllib2.urlopen, httpx.get, httpx.post]
+              args: [0]
+              names: [url]
+            - languages: [javascript, typescript]
+              calls: [fetch, axios, axios.get, axios.post, axios.request, http.get, https.get, http.request, https.request, got, "needle.get"]
+              args: [0]
+            - languages: [csharp]
+              calls: ["HttpClient.Get*", "HttpClient.Post*", "*.GetStringAsync", WebRequest.Create, "WebClient.Download*"]
+              args: [0]
+            - languages: [go]
+              calls: [http.Get, http.Post, http.Head]
+              args: [0]
+            - languages: [go]
+              calls: [http.NewRequest]
+              args: [1]
+            - languages: [php]
+              calls: [curl_init, file_get_contents, fsockopen]
+              args: [0]
+    tests:
+      - language: python
+        bad: "import requests\ndef f():\n    return requests.get(request.args['url'])\n"
+        good: "import requests\ndef f():\n    return requests.get('https://api.example.com', params={'q': request.args['q']})\n"
+
+  - id: CF-S0106
+    title: LDAP or XPath injection
+    severity: high
+    confidence: high
+    assessment: confirmed
+    category: injection
+    cwe: CWE-90
+    languages: [java, kotlin, python, csharp, php]
+    message: "Untrusted data ({source}) becomes part of the query passed to `{sink}`."
+    remediation: Escape the value for the query language, or use an API that binds variables.
+    effort: 30
+    match:
+      - taint:
+          sinks:
+            - languages: [java, kotlin]
+              calls: [DirContext.search, "ctx.search", "LdapTemplate.search", XPath.evaluate, XPath.compile, "xpath.evaluate", "xpath.compile"]
+            - languages: [python]
+              calls: ["*.search_s", "*.search_ext_s", "*.xpath"]
+            - languages: [csharp]
+              calls: [DirectorySearcher, "*.SelectNodes", "*.SelectSingleNode"]
+              assign: ["DirectorySearcher.Filter", "searcher.Filter"]
+            - languages: [php]
+              calls: [ldap_search, ldap_list, "*.xpath"]
+          sanitizers: [ldap.filter.escape_filter_chars, escape_filter_chars, ldap_escape, "LdapEncoder.filterEncode", "Encoder.LdapFilterEncode"]
+    tests:
+      - language: php
+        bad: "<?php ldap_search($c, $base, '(uid=' . $_GET['u'] . ')');"
+        good: "<?php ldap_search($c, $base, '(uid=' . ldap_escape($_GET['u']) . ')');"
+
+  - id: CF-S0107
+    title: Open redirect
+    severity: medium
+    confidence: medium
+    assessment: confirmed
+    category: input-validation
+    cwe: CWE-601
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php]
+    message: "Untrusted data ({source}) determines the target of the redirect issued by `{sink}`. Phishing pages can hide behind the trusted domain."
+    remediation: Redirect only to relative paths or to targets from an allow-list.
+    effort: 20
+    match:
+      - taint:
+          sources: [remote, browser]
+          sinks:
+            - languages: [java, kotlin]
+              calls: ["*.sendRedirect", RedirectView]
+              args: [0]
+            - languages: [python]
+              calls: [redirect, flask.redirect, django.shortcuts.redirect, HttpResponseRedirect, django.http.HttpResponseRedirect]
+              args: [0]
+            - languages: [javascript, typescript]
+              calls: ["res.redirect", "ctx.redirect", "reply.redirect", "location.assign", "location.replace", "window.location.assign", "window.location.replace"]
+              assign: [window.location, window.location.href, location.href, document.location]
+            - languages: [csharp]
+              calls: [Redirect, "Response.Redirect", RedirectPermanent]
+              args: [0]
+            - languages: [go]
+              calls: [http.Redirect]
+              args: [2]
+            - languages: [php]
+              calls: [header, redirect]
+              args: [0]
+    tests:
+      - language: python
+        bad: "from flask import redirect\ndef f():\n    return redirect(request.args['next'])\n"
+        good: "from flask import redirect\ndef f():\n    return redirect('/home')\n"
+
+  - id: CF-S0108
+    title: Server-side template injection
+    severity: critical
+    confidence: high
+    assessment: confirmed
+    category: injection
+    cwe: CWE-1336
+    languages: [python, javascript, typescript, java, kotlin, php]
+    message: "Untrusted data ({source}) is compiled as a template by `{sink}`. Template engines can execute code."
+    remediation: Keep templates constant and pass the value as a template variable.
+    effort: 30
+    match:
+      - taint:
+          sinks:
+            - languages: [python]
+              calls: [render_template_string, flask.render_template_string, jinja2.Template, Template, "*.from_string"]
+              args: [0]
+            - languages: [javascript, typescript]
+              calls: [ejs.render, pug.compile, pug.render, handlebars.compile, Handlebars.compile, nunjucks.renderString, _.template, lodash.template]
+              args: [0]
+            - languages: [java, kotlin]
+              calls: ["Velocity.evaluate", "*.process"]
+              args: [3]
+            - languages: [php]
+              calls: ["twig.createTemplate", "*.createTemplate"]
+              args: [0]
+    tests:
+      - language: python
+        bad: "from flask import render_template_string\ndef f():\n    return render_template_string('<p>' + request.args['n'] + '</p>')\n"
+        good: "from flask import render_template_string\ndef f():\n    return render_template_string('<p>{{ n }}</p>', n=request.args['n'])\n"
+
+  - id: CF-S0109
+    title: Console command with untrusted input
+    severity: high
+    confidence: high
+    assessment: confirmed
+    category: injection
+    cwe: CWE-77
+    languages: [java, kotlin]
+    message: "Untrusted data ({source}) becomes part of a command that `{sink}` runs with all rights of the server console. A player can add arguments or choose other targets."
+    remediation: Call the API of the server or plugin instead of a command. If that is not possible, compare the input with an allow-list, for example with the names of online players.
+    effort: 30
+    match:
+      - taint:
+          sources: [remote]
+          sinks:
+            - calls: ["*.dispatchCommand"]
+              args: [1]
+              when: [{ index: 0, matches: "(?i)console(sender)?(\\(\\))?$" }]
+    tests:
+      - language: java
+        bad: |
+          class A { boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "give " + args[0]); return true; } }
+        good: |
+          class A { boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+            Bukkit.dispatchCommand(sender, "help " + args[0]);
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "kick " + sender.getName()); return true; } }
+      - language: kotlin
+        bad: |
+          class A { fun f(event: AsyncPlayerChatEvent) {
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "say " + event.message) } }
+        good: |
+          class A { fun f(event: AsyncPlayerChatEvent) {
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "save-all") } }
+
+  - id: CF-S0110
+    title: SQL statement assembled from variables
+    severity: medium
+    confidence: medium
+    category: injection
+    cwe: CWE-89
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php]
+    message: "The SQL statement passed to `{callee}` is assembled from strings and variables. The origin of the variables is unknown; if any of them can be influenced from outside, this is an SQL injection."
+    remediation: Use a parameterized query. If an identifier has to vary, choose it from constants.
+    effort: 20
+    match:
+      - call:
+          languages: [java, kotlin]
+          callee: ["*.executeQuery", "*.executeUpdate", "Statement.execute", "*.prepareStatement", "*.createNativeQuery", "*.createQuery", "JdbcTemplate.query*", "jdbcTemplate.query*", "JdbcTemplate.update", "jdbcTemplate.update", "*.rawQuery", "*.execSQL"]
+          args: [{ index: 0, assembled: true }]
+      - call:
+          languages: [python]
+          callee: ["*.execute", "*.executemany", "*.executescript"]
+          args: [{ index: 0, assembled: true }]
+      - call:
+          languages: [javascript, typescript]
+          callee: ["db.query", "conn.query", "connection.query", "pool.query", "client.query", "*.$queryRawUnsafe", "knex.raw", "sequelize.query"]
+          args: [{ index: 0, assembled: true }]
+      - call:
+          languages: [csharp]
+          callee: [SqlCommand, MySqlCommand, NpgsqlCommand, SqliteCommand, "*.FromSqlRaw", "*.ExecuteSqlRaw"]
+          args: [{ index: 0, assembled: true }]
+      - call:
+          languages: [go]
+          callee: ["*.Query", "*.QueryRow", "*.Exec"]
+          args: [{ index: 0, assembled: true }]
+      - call:
+          languages: [php]
+          callee: ["*.query", "*.exec", mysql_query, pg_query]
+          args: [{ index: 0, assembled: true }]
+      - call:
+          languages: [php]
+          callee: [mysqli_query]
+          args: [{ index: 1, assembled: true }]
+    tests:
+      - language: java
+        bad: "class A { void f(Statement st, String t) { st.executeQuery(\"SELECT * FROM \" + t); } }"
+        good: "class A { static final String T = \"users\"; void f(Statement st) { st.executeQuery(\"SELECT * FROM \" + T); } }"
+      - language: python
+        bad: "def f(cur, t):\n    cur.execute(f'DELETE FROM {t}')\n"
+        good: "def f(cur, t):\n    cur.execute('DELETE FROM x WHERE id = %s', (t,))\n"
+
+  - id: CF-S0111
+    title: Shell command assembled from variables
+    severity: medium
+    confidence: medium
+    category: injection
+    cwe: CWE-78
+    languages: [python, javascript, typescript, php, java, kotlin, go, lua, c, cpp]
+    message: "The command passed to `{callee}` is assembled from strings and variables and interpreted by a shell. Special characters in a variable change the command."
+    remediation: Pass the program and its arguments as a list without a shell, or quote each variable.
+    effort: 20
+    match:
+      - call:
+          languages: [python]
+          callee: [os.system, os.popen, subprocess.getoutput]
+          args: [{ index: 0, assembled: true }]
+      - call:
+          languages: [python]
+          callee: [subprocess.run, subprocess.call, subprocess.Popen, subprocess.check_output, subprocess.check_call]
+          args: [{ index: 0, assembled: true }, { name: shell, matches: "^true$" }]
+      - call:
+          languages: [javascript, typescript]
+          callee: [child_process.exec, child_process.execSync]
+          args: [{ index: 0, assembled: true }]
+      - call:
+          languages: [php]
+          callee: [exec, shell_exec, system, passthru, popen]
+          args: [{ index: 0, assembled: true }]
+      - call:
+          languages: [java, kotlin]
+          callee: ["Runtime.exec", "*.getRuntime().exec"]
+          args: [{ index: 0, assembled: true }]
+      - call:
+          languages: [go]
+          callee: [exec.Command]
+          args: [{ index: 0, matches: "(sh|bash|cmd|powershell)(\\.exe)?$" }, { index: 2, assembled: true }]
+      - call:
+          languages: [lua]
+          callee: [os.execute, io.popen]
+          args: [{ index: 0, assembled: true }]
+    tests:
+      - language: python
+        bad: "import subprocess\ndef f(d):\n    subprocess.run('ls ' + d, shell=True)\n"
+        good: "import subprocess\ndef f(d):\n    subprocess.run(['ls', d])\n"
+      - language: lua
+        bad: "local function f(d) os.execute('ls ' .. d) end"
+        good: "os.execute('ls')"
+
+  # ==== cross-site scripting ==============================================================
+  - id: CF-S0201
+    title: Cross-site scripting
+    severity: high
+    confidence: high
+    assessment: confirmed
+    category: cross-site-scripting
+    cwe: CWE-79
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php]
+    message: "Untrusted data ({source}) is written to the page by `{sink}` without HTML encoding. An attacker can run scripts in the browser of a victim."
+    remediation: Encode the value for its context, use a template engine with automatic escaping, or set `textContent` instead of `innerHTML`.
+    effort: 20
+    match:
+      - taint:
+          sources: [remote, browser]
+          sinks:
+            - languages: [java, kotlin]
+              calls: ["*.getWriter().print", "*.getWriter().println", "*.getWriter().write", "*.getWriter().printf", "*.getWriter().append", "*.getOutputStream().print", "PrintWriter.print", "PrintWriter.println", "PrintWriter.write"]
+            - languages: [python]
+              calls: [make_response, flask.make_response, HttpResponse, django.http.HttpResponse, Markup, markupsafe.Markup, flask.Markup, mark_safe, django.utils.safestring.mark_safe, HTMLResponse]
+              args: [0]
+            - languages: [javascript, typescript]
+              calls: [document.write, document.writeln, "res.send", "res.write", "res.end", "*.insertAdjacentHTML", "$().html", "$().append", "*.bypassSecurityTrustHtml"]
+              assign: ["*.innerHTML", "*.outerHTML", "jsx.dangerouslySetInnerHTML"]
+            - languages: [csharp]
+              calls: ["Html.Raw", "Response.Write"]
+              args: [0]
+            - languages: [go]
+              calls: [fmt.Fprintf, fmt.Fprint, fmt.Fprintln, io.WriteString]
+              args: [1, 2, 3, 4]
+              # The same functions write to files and logs.
+              when: [{ index: 0, type: [ResponseWriter] }]
+            - languages: [go]
+              calls: [template.HTML, "w.Write"]
+              args: [0]
+            - languages: [php]
+              calls: [echo, print, printf, vprintf]
+          sanitizers:
+            - htmlspecialchars
+            - htmlentities
+            - strip_tags
+            - json_encode
+            - html.escape
+            - markupsafe.escape
+            - flask.escape
+            - escape
+            - bleach.clean
+            - DOMPurify.sanitize
+            - "*.sanitize"
+            - escapeHtml
+            - "_.escape"
+            - lodash.escape
+            - encodeURIComponent
+            - "StringEscapeUtils.escapeHtml*"
+            - HtmlUtils.htmlEscape
+            - "Encode.forHtml*"
+            - HttpUtility.HtmlEncode
+            - WebUtility.HtmlEncode
+            - html.EscapeString
+            - template.HTMLEscapeString
+            - JSON.stringify
+    tests:
+      - language: php
+        bad: "<h1><?= $_GET['name'] ?></h1>"
+        good: "<h1><?= htmlspecialchars($_GET['name']) ?></h1>"
+      - language: javascript
+        bad: "const q = new URLSearchParams(location.search).get('q'); document.getElementById('r').innerHTML = 'Results for ' + q;"
+        good: "const q = new URLSearchParams(location.search).get('q'); document.getElementById('r').textContent = 'Results for ' + q;"
+      - language: java
+        bad: "class A { void doGet(HttpServletRequest req, HttpServletResponse res) { res.getWriter().println(\"<b>\" + req.getParameter(\"n\")); } }"
+        good: "class A { void doGet(HttpServletRequest req, HttpServletResponse res) { res.getWriter().println(\"<b>\" + HtmlUtils.htmlEscape(req.getParameter(\"n\"))); } }"
+      - language: go
+        bad: |
+          package p
+          func f(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "<b>%s</b>", r.FormValue("n")) }
+        good: |
+          package p
+          func f(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "<b>%s</b>", html.EscapeString(r.FormValue("n"))) }
+          func g(log io.Writer, r *http.Request) { fmt.Fprintf(log, "name %s", r.FormValue("n")) }
+
+  - id: CF-S0202
+    title: HTML assembled from variables
+    severity: medium
+    confidence: low
+    category: cross-site-scripting
+    cwe: CWE-79
+    languages: [javascript, typescript]
+    message: "Markup that is assembled from variables is inserted into the page. If one of them contains user input, this is a cross-site scripting vulnerability."
+    remediation: Create elements with the DOM API and set `textContent`, or sanitize the markup.
+    effort: 20
+    match:
+      - call:
+          callee: [document.write, document.writeln, "*.insertAdjacentHTML"]
+          args: [{ index: 0, assembled: true }]
+      - call:
+          callee: ["*.insertAdjacentHTML"]
+          args: [{ index: 1, assembled: true }]
+      - query: { query: "(assignment_expression left: (member_expression property: (property_identifier) @p (#match? @p \"^(inner|outer)HTML$\")) right: [(template_string (template_substitution)) (binary_expression)]) @match" }
+    tests:
+      - language: javascript
+        bad: "function f(e, n) { e.innerHTML = `<b>${n}</b>`; }"
+        good: "function f(e, n) { e.innerHTML = '<b>static</b>'; e.textContent = `x ${n}`; }"
+
+  - id: CF-S0203
+    title: Automatic HTML escaping disabled
+    severity: medium
+    confidence: medium
+    category: cross-site-scripting
+    cwe: CWE-79
+    languages: [python, csharp, php]
+    message: "`{callee}` turns off HTML escaping. Variables are rendered as markup."
+    remediation: Keep automatic escaping on and mark only constant markup as safe.
+    effort: 15
+    match:
+      - call:
+          languages: [python]
+          callee: [jinja2.Environment, Environment]
+          args: [{ name: autoescape, matches: "^(?i:false)$" }]
+      - call:
+          languages: [python]
+          callee: [mark_safe, django.utils.safestring.mark_safe, markupsafe.Markup, flask.Markup]
+          args: [{ index: 0, constant: false }]
+      - call:
+          languages: [csharp]
+          callee: ["Html.Raw"]
+          args: [{ index: 0, constant: false }]
+    tests:
+      - language: python
+        bad: "import jinja2\ne = jinja2.Environment(autoescape=False)\n"
+        good: "import jinja2\ne = jinja2.Environment(autoescape=True)\n"
+
+  # ==== deserialization ===================================================================
+  - id: CF-S0301
+    title: Deserialization of untrusted data
+    severity: critical
+    confidence: high
+    assessment: confirmed
+    category: deserialization
+    cwe: CWE-502
+    languages: [java, kotlin, python, javascript, typescript, php, csharp]
+    message: "Untrusted data ({source}) is deserialized by `{sink}`. Crafted objects can execute code while they are being created."
+    remediation: Exchange data in a format without behaviour such as JSON and validate it against a schema.
+    effort: 60
+    match:
+      - taint:
+          sources: [remote]
+          sinks:
+            - languages: [java, kotlin]
+              calls: [ObjectInputStream, XMLDecoder, "XStream.fromXML", "xstream.fromXML", "Yaml.load", "yaml.load"]
+            - languages: [python]
+              calls: [pickle.loads, pickle.load, cPickle.loads, dill.loads, marshal.loads, yaml.load, yaml.unsafe_load, jsonpickle.decode, shelve.open]
+              args: [0]
+            - languages: [javascript, typescript]
+              calls: [node-serialize.unserialize, serialize.unserialize, "js-yaml.load", funcster.deepDeserialize]
+              args: [0]
+            - languages: [php]
+              calls: [unserialize]
+              args: [0]
+            - languages: [csharp]
+              calls: ["BinaryFormatter.Deserialize", "*.Deserialize"]
+              args: [0]
+    tests:
+      - language: python
+        bad: "import pickle\ndef f():\n    return pickle.loads(request.data)\n"
+        good: "import json\ndef f():\n    return json.loads(request.data)\n"
+      - language: php
+        bad: "<?php $o = unserialize($_COOKIE['s']);"
+        good: "<?php $o = json_decode($_COOKIE['s']);"
+
+  - id: CF-S0302
+    title: Unsafe deserialization API
+    severity: high
+    confidence: medium
+    category: deserialization
+    cwe: CWE-502
+    languages: [java, kotlin, python, csharp]
+    message: "`{callee}` can create arbitrary objects from its input. This is exploitable as soon as the input can be modified by an attacker."
+    remediation: Use a safe loader (`yaml.safe_load`), a data-only format such as JSON, or an allow-list of classes (`ObjectInputFilter`).
+    effort: 45
+    match:
+      - call:
+          languages: [java, kotlin]
+          callee: ["ObjectInputStream.readObject", "ois.readObject", XMLDecoder]
+      - call:
+          languages: [python]
+          callee: [pickle.load, pickle.loads, cPickle.loads, dill.load, dill.loads, marshal.loads, yaml.unsafe_load, yaml.full_load]
+      - call:
+          languages: [python]
+          callee: [yaml.load]
+          args: [{ name: Loader, missing: true }, { index: 1, missing: true }]
+      - call:
+          languages: [python]
+          callee: [yaml.load]
+          args: [{ name: Loader, matches: "(^|\\.)(Unsafe|Full)?Loader$" }]
+      - call:
+          languages: [csharp]
+          callee: [BinaryFormatter, NetDataContractSerializer, SoapFormatter, LosFormatter]
+    tests:
+      - language: python
+        bad: "import yaml\ndef f(t):\n    return yaml.load(t)\n"
+        good: "import yaml\ndef f(t):\n    return yaml.load(t, Loader=yaml.SafeLoader)\n"
+      - language: java
+        bad: "class A { Object f(InputStream s) { ObjectInputStream in = new ObjectInputStream(s); return in.readObject(); } }"
+        good: "class A { Object f(ObjectMapper m, String s) { return m.readValue(s, Foo.class); } }"
+
+  # ==== cryptography ======================================================================
+  - id: CF-S0401
+    title: Weak hash algorithm
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: cryptography
+    cwe: CWE-328
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, rust, c, cpp]
+    message: "`{callee}` uses a hash algorithm with practical collision attacks. It must not protect passwords, signatures or integrity."
+    remediation: Use SHA-256 or better for integrity, and Argon2id, scrypt or bcrypt for passwords. Non-security uses can be suppressed with a reason.
+    effort: 20
+    match:
+      - call:
+          languages: [java, kotlin]
+          callee: [MessageDigest.getInstance]
+          args: [{ index: 0, matches: "^(?i:md2|md4|md5|sha-?1|sha)$" }]
+      - call:
+          languages: [java, kotlin]
+          callee: [DigestUtils.md5Hex, DigestUtils.md5, DigestUtils.sha1Hex, DigestUtils.sha1, Hashing.md5, Hashing.sha1]
+      - call:
+          languages: [python]
+          callee: [hashlib.md5, hashlib.sha1]
+          args: [{ name: usedforsecurity, missing: true }]
+      - call:
+          languages: [python]
+          callee: [hashlib.new]
+          args: [{ index: 0, matches: "^(?i:md4|md5|sha1)$" }]
+      - call:
+          languages: [javascript, typescript]
+          callee: [crypto.createHash]
+          args: [{ index: 0, matches: "^(?i:md4|md5|sha1)$" }]
+      - call:
+          languages: [javascript, typescript]
+          callee: [CryptoJS.MD5, CryptoJS.SHA1]
+      - call:
+          languages: [csharp]
+          callee: [MD5.Create, SHA1.Create, MD5CryptoServiceProvider, SHA1Managed, SHA1CryptoServiceProvider, MD5.HashData, SHA1.HashData]
+      - call:
+          languages: [go]
+          callee: [md5.New, md5.Sum, sha1.New, sha1.Sum]
+      - call:
+          languages: [php]
+          callee: [md5, sha1, md5_file, sha1_file]
+      - call:
+          languages: [php]
+          callee: [hash]
+          args: [{ index: 0, matches: "^(?i:md4|md5|sha1)$" }]
+      - call:
+          languages: [rust]
+          callee: [md5.compute, Md5.new, Sha1.new, Md5.digest, Sha1.digest]
+      - call:
+          languages: [c, cpp]
+          callee: [MD5, MD5_Init, SHA1, SHA1_Init, EVP_md5, EVP_sha1]
+    tests:
+      - language: java
+        bad: "class A { static final String ALG = \"MD5\"; void f() { MessageDigest.getInstance(ALG); } }"
+        good: "class A { void f() { MessageDigest.getInstance(\"SHA-256\"); } }"
+      - language: python
+        bad: "import hashlib\nhashlib.md5(b'x')\n"
+        good: "import hashlib\nhashlib.md5(b'x', usedforsecurity=False)\nhashlib.sha256(b'x')\n"
+
+  - id: CF-S0402
+    title: Weak or misused cipher
+    severity: high
+    confidence: high
+    assessment: confirmed
+    category: cryptography
+    cwe: CWE-327
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, c, cpp]
+    message: "`{callee}` uses a broken cipher or the ECB mode, which leaks the structure of the plaintext."
+    remediation: Use an authenticated cipher such as AES-256-GCM or ChaCha20-Poly1305 with a random nonce.
+    effort: 45
+    match:
+      - call:
+          languages: [java, kotlin]
+          callee: [Cipher.getInstance]
+          args: [{ index: 0, matches: "^(?i)(des|desede|rc2|rc4|arcfour|blowfish)(/|$)|/ECB/|^AES$" }]
+      - call:
+          languages: [python]
+          callee: [DES.new, DES3.new, ARC4.new, ARC2.new, Blowfish.new, algorithms.TripleDES, algorithms.ARC4, algorithms.Blowfish, modes.ECB]
+      - call:
+          languages: [python]
+          callee: [AES.new]
+          args: [{ index: 1, matches: "MODE_ECB$" }]
+      - call:
+          languages: [javascript, typescript]
+          callee: [crypto.createCipheriv, crypto.createDecipheriv]
+          args: [{ index: 0, matches: "^(?i)(des|rc2|rc4|bf)|-ecb$" }]
+      - call:
+          languages: [javascript, typescript]
+          callee: [crypto.createCipher, crypto.createDecipher]
+      - call:
+          languages: [csharp]
+          callee: [DES.Create, TripleDES.Create, RC2.Create, DESCryptoServiceProvider, TripleDESCryptoServiceProvider, RC2CryptoServiceProvider]
+      - assign:
+          languages: [csharp]
+          target: ["*.Mode", Mode]
+          matches: "^CipherMode\\.ECB$"
+      - call:
+          languages: [go]
+          callee: [des.NewCipher, des.NewTripleDESCipher, rc4.NewCipher]
+      - call:
+          languages: [php]
+          callee: [openssl_encrypt, openssl_decrypt]
+          args: [{ index: 1, matches: "^(?i)(des|rc2|rc4|bf)|-ecb$" }]
+      - call:
+          languages: [php]
+          callee: [mcrypt_encrypt, mcrypt_decrypt]
+      - call:
+          languages: [c, cpp]
+          callee: [DES_ecb_encrypt, DES_set_key, RC4, EVP_des_ecb, EVP_des_cbc, EVP_rc4, EVP_aes_128_ecb, EVP_aes_256_ecb]
+    tests:
+      - language: java
+        bad: "class A { void f() { Cipher.getInstance(\"AES/ECB/PKCS5Padding\"); } }"
+        good: "class A { void f() { Cipher.getInstance(\"AES/GCM/NoPadding\"); } }"
+
+  - id: CF-S0403
+    title: Predictable random numbers for a security value
+    severity: high
+    confidence: medium
+    category: cryptography
+    cwe: CWE-338
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, c, cpp]
+    message: "`{callee}` is predictable, but the surrounding names suggest that the value protects something."
+    remediation: Use a cryptographic generator such as `SecureRandom`, `secrets`, `crypto.randomBytes`, `RandomNumberGenerator`, `crypto/rand` or `random_bytes`.
+    effort: 15
+    match:
+      - call:
+          languages: [java, kotlin]
+          callee: [Random, Math.random, "Random.nextInt", "Random.nextLong", "Random.nextBytes", RandomStringUtils.random, RandomStringUtils.randomAlphanumeric]
+          context: &secure "(?i)(token|secret|passw|nonce|salt|session|otp|csrf|api_?key|reset|verification|private_?key)"
+      - call:
+          languages: [python]
+          callee: [random.random, random.randint, random.choice, random.choices, random.randrange, random.getrandbits, random.sample]
+          context: *secure
+      - call:
+          languages: [javascript, typescript]
+          callee: [Math.random]
+          context: *secure
+      - call:
+          languages: [csharp]
+          callee: [Random, "Random.Next"]
+          context: *secure
+      - call:
+          languages: [go]
+          callee: [math/rand.Intn, math/rand.Int, math/rand.Int63, math/rand.Read]
+          context: *secure
+      - call:
+          languages: [php]
+          callee: [rand, mt_rand, uniqid, lcg_value]
+          context: *secure
+      - call:
+          languages: [c, cpp]
+          callee: [rand, random]
+          context: *secure
+    tests:
+      - language: javascript
+        bad: "const sessionToken = Math.random().toString(36);"
+        good: "const jitter = Math.random() * 100;"
+      - language: python
+        bad: "import random\ndef make_reset_token():\n    return random.randint(0, 999999)\n"
+        good: "import random\ndef shuffle_cards():\n    return random.randint(0, 51)\n"
+
+  - id: CF-S0404
+    title: TLS certificate verification disabled
+    severity: high
+    confidence: high
+    assessment: confirmed
+    category: cryptography
+    cwe: CWE-295
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, rust, c, cpp]
+    message: "The TLS certificate of the server is not verified. Anyone on the network path can read and change the traffic."
+    remediation: Remove the override. For private certificate authorities, add the CA certificate to the trust store.
+    effort: 20
+    match:
+      - call:
+          languages: [python]
+          callee: ["*.get", "*.post", "*.put", "*.patch", "*.delete", "*.head", "*.request", httpx.Client, httpx.AsyncClient, "requests.Session"]
+          args: [{ name: verify, matches: "^(?i:false)$" }]
+      - call:
+          languages: [python]
+          callee: [ssl._create_unverified_context]
+      - assign:
+          languages: [python]
+          target: ["*.verify_mode", ssl._create_default_https_context]
+          matches: "(CERT_NONE|_create_unverified_context)$"
+      - assign:
+          languages: [javascript, typescript]
+          target: [rejectUnauthorized]
+          matches: "^false$"
+      - assign:
+          languages: [javascript, typescript]
+          target: [process.env.NODE_TLS_REJECT_UNAUTHORIZED]
+          matches: "^0$"
+      - assign:
+          languages: [go]
+          target: [InsecureSkipVerify, "*.InsecureSkipVerify"]
+          matches: "^true$"
+      - call:
+          languages: [php]
+          callee: [curl_setopt]
+          args: [{ index: 1, matches: "^CURLOPT_SSL_VERIFY(PEER|HOST)$" }, { index: 2, matches: "^(?i:false|0)$" }]
+      - call:
+          languages: [rust]
+          callee: ["*.danger_accept_invalid_certs", "*.danger_accept_invalid_hostnames"]
+          args: [{ index: 0, matches: "^true$" }]
+      - call:
+          languages: [c, cpp]
+          callee: [curl_easy_setopt]
+          args: [{ index: 1, matches: "^CURLOPT_SSL_VERIFY(PEER|HOST)$" }, { index: 2, matches: "^0L?$" }]
+      - call:
+          languages: [java, kotlin]
+          callee: [NoopHostnameVerifier, "TrustAllStrategy", "TrustSelfSignedStrategy"]
+      - query:
+          languages: [csharp]
+          query: "(assignment_expression left: (_) @l right: (lambda_expression body: (boolean_literal) @b) (#match? @l \"Server(Certificate|CertificateCustom)ValidationCallback$\") (#eq? @b \"true\")) @match"
+      - query:
+          languages: [java]
+          query: "(method_declaration name: (identifier) @n body: (block . (return_statement (true)) .) (#eq? @n \"verify\")) @match"
+    tests:
+      - language: python
+        bad: "import requests\nrequests.get('https://x', verify=False)\n"
+        good: "import requests\nrequests.get('https://x', verify='/etc/ca.pem')\n"
+      - language: go
+        bad: "package p\nvar c = &tls.Config{InsecureSkipVerify: true}\n"
+        good: "package p\nvar c = &tls.Config{MinVersion: tls.VersionTLS13}\n"
+      - language: javascript
+        bad: "https.request({ host: 'x', rejectUnauthorized: false });"
+        good: "https.request({ host: 'x', rejectUnauthorized: true });"
+
+  - id: CF-S0405
+    title: Constant key or initialization vector
+    severity: high
+    confidence: medium
+    assessment: confirmed
+    category: cryptography
+    cwe: CWE-321
+    languages: [java, kotlin, python, javascript, typescript, csharp]
+    message: "`{callee}` receives a constant. Everyone with access to the code can decrypt the data."
+    remediation: Load keys from a secret store. Generate a new random initialization vector for each message and store it with the ciphertext.
+    effort: 45
+    match:
+      - query:
+          languages: [java]
+          query: "(object_creation_expression type: (type_identifier) @t arguments: (argument_list . (method_invocation object: (string_literal) name: (identifier) @m)) (#match? @t \"^(SecretKeySpec|IvParameterSpec|GCMParameterSpec)$\") (#eq? @m \"getBytes\")) @match"
+      - call:
+          languages: [java, kotlin]
+          callee: [SecretKeySpec, IvParameterSpec]
+          args: [{ index: 0, constant: true }]
+      - call:
+          languages: [python]
+          callee: [AES.new, Fernet, cryptography.fernet.Fernet, ChaCha20.new, algorithms.AES]
+          args: [{ index: 0, constant: true }]
+      - call:
+          languages: [javascript, typescript]
+          callee: [crypto.createCipheriv, crypto.createDecipheriv]
+          args: [{ index: 1, constant: true }]
+      - call:
+          languages: [javascript, typescript]
+          callee: [crypto.createHmac]
+          args: [{ index: 1, constant: true }]
+    tests:
+      - language: java
+        bad: "class A { void f() { new SecretKeySpec(\"0123456789abcdef\".getBytes(), \"AES\"); } }"
+        good: "class A { void f(byte[] key) { new SecretKeySpec(key, \"AES\"); } }"
+      - language: javascript
+        bad: "const crypto = require('crypto'); crypto.createHmac('sha256', 'my-signing-key');"
+        good: "const crypto = require('crypto'); crypto.createHmac('sha256', process.env.KEY);"
+
+  - id: CF-S0406
+    title: Obsolete TLS or SSL version
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: cryptography
+    cwe: CWE-327
+    languages: [java, kotlin, python, javascript, typescript, csharp, go]
+    message: "The configured protocol version `{value}` has known weaknesses and is deprecated."
+    remediation: Require TLS 1.2 or later.
+    effort: 10
+    match:
+      - call:
+          languages: [java, kotlin]
+          callee: [SSLContext.getInstance]
+          args: [{ index: 0, matches: "^(SSL|SSLv2|SSLv3|TLSv1|TLSv1\\.1)$" }]
+      - call:
+          languages: [python]
+          callee: [ssl.SSLContext, ssl.wrap_socket]
+          args: [{ index: 0, matches: "PROTOCOL_(SSLv2|SSLv3|TLSv1|TLSv1_1)$" }]
+      - assign:
+          languages: [javascript, typescript]
+          target: [minVersion, secureProtocol]
+          matches: "^(TLSv1|TLSv1\\.1|SSLv3_method|TLSv1_method|TLSv1_1_method)$"
+      - assign:
+          languages: [csharp]
+          target: [ServicePointManager.SecurityProtocol]
+          matches: "SecurityProtocolType\\.(Ssl3|Tls|Tls11)$"
+      - assign:
+          languages: [go]
+          target: [MinVersion, "*.MinVersion"]
+          matches: "Version(SSL30|TLS10|TLS11)$"
+    tests:
+      - language: java
+        bad: "class A { void f() { SSLContext.getInstance(\"TLSv1\"); } }"
+        good: "class A { void f() { SSLContext.getInstance(\"TLSv1.3\"); } }"
+
+  - id: CF-S0407
+    title: Short asymmetric key
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: cryptography
+    cwe: CWE-326
+    languages: [java, kotlin, python, javascript, typescript, csharp, go]
+    message: "`{callee}` creates a {value}-bit key, which is within reach of factorization."
+    remediation: Use at least 2048 bits, better 3072, for RSA, or an elliptic curve key.
+    effort: 15
+    match:
+      - call:
+          languages: [java, kotlin]
+          callee: [KeyPairGenerator.initialize, "kpg.initialize", "keyGen.initialize", "generator.initialize", "KeyPairGenerator.getInstance().initialize"]
+          args: [{ index: 0, matches: "^(512|768|1024)$" }]
+      - call:
+          languages: [python]
+          callee: [rsa.generate_private_key, dsa.generate_private_key]
+          args: [{ name: key_size, matches: "^(512|768|1024)$" }]
+      - call:
+          languages: [python]
+          callee: [RSA.generate, DSA.generate]
+          args: [{ index: 0, matches: "^(512|768|1024)$" }]
+      - call:
+          languages: [go]
+          callee: [rsa.GenerateKey]
+          args: [{ index: 1, matches: "^(512|768|1024)$" }]
+      - call:
+          languages: [csharp]
+          callee: [RSA.Create, RSACryptoServiceProvider]
+          args: [{ index: 0, matches: "^(512|768|1024)$" }]
+      - assign:
+          languages: [javascript, typescript]
+          target: [modulusLength]
+          matches: "^(512|768|1024)$"
+    tests:
+      - language: go
+        bad: "package p\nfunc f() { rsa.GenerateKey(rand.Reader, 1024) }\n"
+        good: "package p\nfunc f() { rsa.GenerateKey(rand.Reader, 3072) }\n"
+
+  # ==== secrets ===========================================================================
+  - id: CF-S0501
+    title: Hardcoded credential
+    severity: high
+    confidence: medium
+    assessment: potential
+    category: secrets
+    cwe: CWE-798
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, rust, c, cpp, lua]
+    message: "`{name}` contains a credential in the source code. It is visible to everyone who can read the repository, including its history."
+    remediation: Revoke the credential, then load the new one from the environment or a secret store.
+    effort: 30
+    # Test fixtures rarely hold real secrets. Keys in a known format are still found there.
+    paths:
+      exclude: &tests
+        - "**/{test,tests,__tests__,testdata,fixtures,spec}/**"
+        - "**/*{.test,.spec,_test,Test,Tests}.*"
+        - "**/test_*"
+    match:
+      - credential:
+          names: "(?i)(passw(or)?d|passwd|pwd|secret|api_?key|apikey|access_?key|auth_?token|access_?token|private_?key|client_?secret|credential|encryption_?key|signing_?key|bearer)"
+          except: "(?i)(field|label|name|type|url|uri|path|file|prefix|suffix|header|hint|placeholder|error|message|msg|regex|pattern|column|param|parameter|title|text|format|policy|length|len|min|max|validator|encoder|hash_?algo|algorithm|strategy|provider|service|manager|resolver|expired?|invalid|required|missing|selector|class|style|icon|endpoint|scope|issuer|topic|event|action|enum|kind|attempts?|rules?|help|description|desc|usage|test_?id|status|state|mode|character|char)s?$"
+    tests:
+      - language: java
+        bad: "class A { private static final String DB_PASSWORD = \"S3cr3t!2024\"; }"
+        good: "class A { static final String PASSWORD_FIELD = \"password\"; String password = System.getenv(\"DB_PASSWORD\"); }"
+      - language: java
+        bad: "class A { void f() { DriverManager.getConnection(\"jdbc:mysql://db/shop\", \"root\", \"S3cr3t!2024\"); } }"
+        good: "class A { void f(Config c) { DriverManager.getConnection(\"jdbc:mysql://db/shop\", \"root\", c.get(\"password\")); } }"
+      - language: python
+        bad: "connect(user='admin', password='hunter2024')\n"
+        good: "password = os.environ['PASSWORD']\npassword_label = 'Enter-password-2'\nconnect(password='<your-password>')\n"
+      - language: javascript
+        bad: "const config = { apiKey: 'k9f8a7s6d5f4g3h2' };"
+        good: "const config = { apiKey: process.env.API_KEY, tokenType: 'bearer-abc123' };"
+
+  - id: CF-S0502
+    title: Credential of a known service
+    severity: critical
+    confidence: high
+    assessment: confirmed
+    category: secrets
+    cwe: CWE-798
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, rust, c, cpp, lua, sql]
+    message: "A string has the format of an access token issued by a well-known service."
+    remediation: Revoke the token at the service at once, remove it from the code and the repository history, and load the new one from a secret store.
+    effort: 45
+    match:
+      - regex:
+          target: string
+          secret: true
+          pattern: "\\b((?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,}|glpat-[A-Za-z0-9_\\-]{20,}|xox[abprs]-[A-Za-z0-9\\-]{10,}|sk_live_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_\\-]{35}|SG\\.[A-Za-z0-9_\\-]{22}\\.[A-Za-z0-9_\\-]{43}|npm_[A-Za-z0-9]{36}|sk-ant-[A-Za-z0-9_\\-]{32,})"
+    tests:
+      - language: python
+        bad: "KEY = 'AKIA' 'x'\nK2 = 'AKIAIOSFODNN7ABCDEFG'\n"
+        good: "KEY = 'AKIA-not-a-key'\n"
+
+  - id: CF-S0503
+    title: Private key in source code
+    severity: critical
+    confidence: high
+    assessment: confirmed
+    category: secrets
+    cwe: CWE-321
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, rust, c, cpp, lua]
+    message: "The source code contains a private key."
+    remediation: Replace the key pair and keep the private key outside of the repository.
+    effort: 60
+    match:
+      - regex: { target: string, secret: true, pattern: "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----(?:\\\\n|\\s)*[A-Za-z0-9+/]{16}" }
+    tests:
+      - language: python
+        bad: "K = '''-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAabcdefgh\n-----END RSA PRIVATE KEY-----'''\n"
+        good: "if text.startswith('-----BEGIN RSA PRIVATE KEY-----'):\n    pass\n"
+
+  - id: CF-S0504
+    title: Credentials in a connection string
+    severity: high
+    confidence: medium
+    assessment: potential
+    category: secrets
+    cwe: CWE-798
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, rust, lua]
+    message: "A connection string contains a user name and a password."
+    remediation: Read the connection string from the environment or a secret store.
+    effort: 20
+    paths:
+      exclude: *tests
+    match:
+      - regex:
+          target: string
+          secret: true
+          pattern: "\\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|redis|amqps?|https?|ftp)://[A-Za-z0-9_.\\-]+:[^\\s:@/${}<>%\"'`*]{3,}@[A-Za-z0-9.\\-]+"
+      - regex:
+          target: string
+          secret: true
+          pattern: "(?i)\\b(?:server|data source|host)=[^;\"]+;[^\"]*\\b(?:password|pwd)=[^;\\s\"'{}<>$*]{3,}"
+    tests:
+      - language: javascript
+        bad: "connect('postgres://app:Tr0ub4dor@db.internal/app');"
+        good: "connect(`postgres://${user}:${pass}@db.internal/app`); connect('postgres://db.internal/app');"
+
+  - id: CF-S0505
+    title: Password in SQL statement
+    severity: high
+    confidence: high
+    assessment: confirmed
+    category: secrets
+    cwe: CWE-798
+    languages: [sql]
+    message: "The script sets a password in clear text."
+    remediation: Pass the password as a parameter of the client, or create the role without a password and set it interactively.
+    effort: 20
+    match:
+      - regex:
+          secret: true
+          pattern: "(?i)\\b(?:IDENTIFIED\\s+BY|(?:CREATE|ALTER)\\s+(?:USER|ROLE)\\b.*\\bPASSWORD)\\s*=?\\s*'[^'$:&]{3,}'"
+    tests:
+      - language: sql
+        bad: "CREATE USER app WITH PASSWORD 'hunter2024';"
+        good: "CREATE USER app;"
+
+  # ==== dangerous APIs ====================================================================
+  - id: CF-S0601
+    title: Unbounded copy into a buffer
+    severity: high
+    confidence: medium
+    category: dangerous-api
+    cwe: CWE-120
+    languages: [c, cpp]
+    message: "`{callee}` does not check the size of the destination. Longer input overwrites adjacent memory."
+    remediation: Use a bounded function (`snprintf`, `strlcpy`, `fgets`) and handle truncation, or `std::string` in C++.
+    effort: 20
+    match:
+      - call: { callee: [gets] }
+      - call:
+          callee: [strcpy, strcat, wcscpy, wcscat, stpcpy]
+          args: [{ index: 1, constant: false }]
+      - call: { callee: [sprintf, vsprintf], args: [{ index: 1, matches: "%s|%\\[" }] }
+      - call: { callee: [scanf], args: [{ index: 0, matches: "%s" }] }
+      - call: { callee: [sscanf, fscanf], args: [{ index: 1, matches: "%s" }] }
+    tests:
+      - language: c
+        bad: "void f(const char *s) { char b[8]; strcpy(b, s); }"
+        good: "void f(const char *s) { char b[8]; strcpy(b, \"ok\"); snprintf(b, sizeof b, \"%s\", s); }"
+
+  - id: CF-S0602
+    title: Variable format string
+    severity: high
+    confidence: medium
+    category: dangerous-api
+    cwe: CWE-134
+    languages: [c, cpp]
+    message: "The format string of `{callee}` is not constant. Conversion specifiers in the text read and write arbitrary memory."
+    remediation: Use a constant format and pass the text as an argument, as in `printf("%s", text)`.
+    effort: 5
+    match:
+      - call: { callee: [printf, vprintf], args: [{ index: 0, constant: false }, { index: 1, missing: true }] }
+      - call: { callee: [fprintf, sprintf, syslog, vfprintf], args: [{ index: 1, constant: false }, { index: 2, missing: true }] }
+      - call: { callee: [snprintf], args: [{ index: 2, constant: false }, { index: 3, missing: true }] }
+    tests:
+      - language: c
+        bad: "void f(char *s) { printf(s); }"
+        good: "void f(char *s) { printf(\"%s\", s); printf(\"hi\"); }"
+
+  - id: CF-S0603
+    title: Insecure temporary file
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: dangerous-api
+    cwe: CWE-377
+    languages: [c, cpp, python, php, java, kotlin]
+    message: "`{callee}` returns a predictable name without creating the file. An attacker can create it first."
+    remediation: Use a function that creates the file atomically, such as `mkstemp`, `tempfile.NamedTemporaryFile` or `Files.createTempFile`.
+    effort: 10
+    match:
+      - call: { languages: [c, cpp], callee: [mktemp, tmpnam, tempnam] }
+      - call: { languages: [python], callee: [tempfile.mktemp, os.tempnam, os.tmpnam] }
+    tests:
+      - language: python
+        bad: "import tempfile\np = tempfile.mktemp()\n"
+        good: "import tempfile\nh = tempfile.mkstemp()\n"
+
+  - id: CF-S0605
+    title: Class name controlled by user input
+    severity: high
+    confidence: medium
+    assessment: confirmed
+    category: dangerous-api
+    cwe: CWE-470
+    languages: [java, kotlin, csharp, python, php]
+    message: "Untrusted data ({source}) selects the class or attribute loaded by `{sink}`."
+    remediation: Map the input to a fixed set of classes.
+    effort: 30
+    match:
+      - taint:
+          sources: [remote]
+          sinks:
+            - languages: [java, kotlin]
+              calls: [Class.forName, "*.loadClass"]
+              args: [0]
+            - languages: [csharp]
+              calls: [Type.GetType, Activator.CreateInstance, Assembly.Load]
+              args: [0]
+            - languages: [python]
+              calls: [importlib.import_module, __import__]
+              args: [0]
+            - languages: [python]
+              calls: [getattr]
+              args: [1]
+    tests:
+      - language: java
+        bad: "class A { void f(@RequestParam String c) { Class.forName(c); } }"
+        good: "class A { void f(@RequestParam String c) { Class.forName(\"a.B\"); } }"
+
+  # ==== configuration =====================================================================
+  - id: CF-S0701
+    title: Debug mode enabled
+    severity: medium
+    confidence: medium
+    category: configuration
+    cwe: CWE-489
+    languages: [python, php]
+    message: "Debug mode is on. It exposes stack traces and, in Flask, an interactive console that runs code."
+    remediation: Read the setting from the environment and default to off.
+    effort: 5
+    match:
+      - call: { languages: [python], callee: ["app.run", "application.run"], args: [{ name: debug, matches: "^(?i:true)$" }] }
+      - assign: { languages: [python], target: [DEBUG, app.debug], matches: "^(?i:true)$" }
+      - call: { languages: [php], callee: [ini_set], args: [{ index: 0, matches: "^display_errors$" }, { index: 1, matches: "^(?i:1|on|true)$" }] }
+    tests:
+      - language: python
+        bad: "app.run(host='0.0.0.0', debug=True)\n"
+        good: "app.run(debug=os.environ.get('DEBUG') == '1')\nDEBUG = False\n"
+
+  - id: CF-S0702
+    title: Cross-origin requests allowed from everywhere
+    severity: medium
+    confidence: medium
+    category: configuration
+    cwe: CWE-942
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php]
+    message: "The CORS policy accepts every origin. Any website can call this service from the browser of a user."
+    remediation: List the origins that need access. Never combine a wildcard with credentials.
+    effort: 15
+    match:
+      - call:
+          languages: [java, kotlin, javascript, typescript, csharp, go]
+          callee: ["*.setHeader", "*.addHeader", "*.header", "*.set", "*.Set", "*.Add", "*.Append"]
+          args: [{ index: 0, matches: "^(?i:access-control-allow-origin)$" }, { index: 1, matches: "^\\*$" }]
+      - call: { languages: [java, kotlin], callee: ["*.allowedOrigins", "*.addAllowedOrigin", "*.allowedOriginPatterns"], args: [{ index: 0, matches: "^\\*$" }] }
+      - call: { languages: [csharp], callee: ["*.AllowAnyOrigin"] }
+      - assign: { languages: [python], target: [CORS_ORIGIN_ALLOW_ALL, CORS_ALLOW_ALL_ORIGINS], matches: "^(?i:true)$" }
+      - query:
+          languages: [java]
+          query: "[(marker_annotation name: (identifier) @n (#eq? @n \"CrossOrigin\")) (annotation name: (identifier) @n arguments: (annotation_argument_list (string_literal) @v) (#eq? @n \"CrossOrigin\") (#eq? @v \"\\\"*\\\"\"))] @match"
+      - call: { languages: [php], callee: [header], args: [{ index: 0, matches: "(?i)access-control-allow-origin:\\s*\\*" }] }
+      - query:
+          languages: [python]
+          query: "(call function: (attribute attribute: (identifier) @f) arguments: (argument_list (keyword_argument name: (identifier) @k value: (list (string) @v))) (#eq? @f \"add_middleware\") (#eq? @k \"allow_origins\") (#match? @v \"^.\\\\*.$\")) @match"
+    tests:
+      - language: java
+        bad: "class A { @CrossOrigin @GetMapping String a() { return \"\"; } }"
+        good: "class A { @Override public String toString() { return \"\"; } @CrossOrigin(\"https://app.example.com\") String b() { return \"\"; } }"
+      - language: java
+        bad: "class A { @CrossOrigin(\"*\") String a() { return \"\"; } }"
+        good: "class A { @GetMapping(\"*\") String a() { return \"\"; } }"
+      - language: javascript
+        bad: "res.setHeader('Access-Control-Allow-Origin', '*');"
+        good: "res.setHeader('Access-Control-Allow-Origin', 'https://app.example.com');"
+      - language: java
+        bad: "@CrossOrigin class A { }"
+        good: "@CrossOrigin(\"https://app.example.com\") class A { }"
+
+  - id: CF-S0703
+    title: Protection against request forgery disabled
+    severity: medium
+    confidence: medium
+    category: configuration
+    cwe: CWE-352
+    languages: [java, kotlin, python, csharp]
+    message: "Protection against cross-site request forgery is switched off. Other websites can trigger actions in the name of a logged-in user."
+    remediation: Keep the protection on for browser clients. Services that only accept bearer tokens can suppress this finding with a reason.
+    effort: 20
+    match:
+      - call: { languages: [java, kotlin], callee: ["*.csrf().disable"] }
+      - query:
+          languages: [java]
+          query: "(method_invocation name: (identifier) @c arguments: (argument_list [(method_reference) (lambda_expression)] @a) (#eq? @c \"csrf\") (#match? @a \"disable\")) @match"
+      - function: { languages: [python], annotated: [csrf_exempt] }
+      - assign: { languages: [python], target: [WTF_CSRF_ENABLED], matches: "^(?i:false)$" }
+      - function: { languages: [csharp], annotated: [IgnoreAntiforgeryToken] }
+    tests:
+      - language: java
+        bad: "class A { void f(HttpSecurity http) { http.csrf().disable(); } }"
+        good: "class A { void f(HttpSecurity http) { http.csrf(Customizer.withDefaults()); } }"
+      - language: python
+        bad: "@csrf_exempt\ndef view(request):\n    pass\n"
+        good: "@login_required\ndef view(request):\n    pass\n"
+
+  - id: CF-S0704
+    title: Cookie without protective attributes
+    severity: low
+    confidence: medium
+    category: configuration
+    cwe: CWE-614
+    languages: [java, kotlin, python, javascript, typescript, csharp, php]
+    message: "The cookie is sent over unencrypted connections or is readable by scripts."
+    remediation: Set `Secure`, `HttpOnly` and `SameSite` for cookies that identify a session.
+    effort: 10
+    match:
+      - call: { languages: [java, kotlin], callee: ["*.setSecure", "*.setHttpOnly"], args: [{ index: 0, matches: "^false$" }] }
+      - call: { languages: [python], callee: ["*.set_cookie"], args: [{ index: 1 }, { name: secure, missing: true }] }
+      - call: { languages: [python], callee: ["*.set_cookie"], args: [{ name: httponly, matches: "^(?i:false)$" }] }
+      - assign: { languages: [python], target: [SESSION_COOKIE_SECURE, SESSION_COOKIE_HTTPONLY, CSRF_COOKIE_SECURE], matches: "^(?i:false)$" }
+      - assign: { languages: [javascript, typescript], target: [httpOnly], matches: "^false$" }
+      - assign: { languages: [csharp], target: ["*.HttpOnly", HttpOnly, "*.Secure"], matches: "^false$" }
+      - call: { languages: [php], callee: [setcookie], args: [{ index: 5, missing: true }, { index: 2, constant: false }] }
+    tests:
+      - language: python
+        bad: "resp.set_cookie('session', sid)\n"
+        good: "resp.set_cookie('session', sid, secure=True, httponly=True)\n"
+
+  - id: CF-S0706
+    title: File permissions for everyone
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: configuration
+    cwe: CWE-732
+    languages: [python, javascript, typescript, go, php, c, cpp]
+    message: "`{callee}` lets every user of the system change the file."
+    remediation: Grant write access to the owner only, for example mode `0o640`.
+    effort: 5
+    match:
+      - call: { languages: [python], callee: [os.chmod], args: [{ index: 1, matches: "^0o?[0-7]*[2367]$" }] }
+      - call: { languages: [javascript, typescript], callee: [fs.chmod, fs.chmodSync], args: [{ index: 1, matches: "^0o?[0-7]*[2367]$|^[0-7]*7$" }] }
+      - call: { languages: [go], callee: [os.Chmod, os.Mkdir, os.MkdirAll], args: [{ index: 1, matches: "^0o?[0-7]*[2367]$" }] }
+      - call: { languages: [go], callee: [os.WriteFile, os.OpenFile, ioutil.WriteFile], args: [{ index: 2, matches: "^0o?[0-7]*[2367]$" }] }
+      - call: { languages: [php, c, cpp], callee: [chmod], args: [{ index: 1, matches: "^0[0-7]*[2367]$" }] }
+    tests:
+      - language: python
+        bad: "import os\nos.chmod('x', 0o777)\n"
+        good: "import os\nos.chmod('x', 0o640)\n"
+
+  - id: CF-S0708
+    title: Excessive database privileges
+    severity: medium
+    confidence: medium
+    category: authorization
+    cwe: CWE-250
+    languages: [sql]
+    message: "The statement grants all privileges. A compromised application account then controls the whole database."
+    remediation: Grant only the operations and tables the account needs.
+    effort: 15
+    match:
+      - regex: { pattern: "(?i)^\\s*GRANT\\s+ALL(\\s+PRIVILEGES)?\\s+ON\\b[^;]*" }
+    tests:
+      - language: sql
+        bad: "GRANT ALL PRIVILEGES ON app TO app_user;"
+        good: "GRANT SELECT, INSERT ON orders TO app;"
+
+  - id: CF-S0709
+    title: XML parser resolves external entities
+    severity: high
+    confidence: medium
+    category: configuration
+    cwe: CWE-611
+    languages: [java, kotlin, python, csharp, php]
+    message: "`{callee}` creates an XML parser that resolves external entities by default. A crafted document can read local files."
+    remediation: Disable document type declarations (`disallow-doctype-decl`), or use `defusedxml` in Python.
+    effort: 20
+    match:
+      - native: xxe-parser
+      - call: { languages: [python], callee: [lxml.etree.XMLParser, etree.XMLParser], args: [{ name: resolve_entities, matches: "^(?i:true)$" }] }
+      - call: { languages: [php], callee: [libxml_disable_entity_loader], args: [{ index: 0, matches: "^false$" }] }
+      - assign: { languages: [csharp], target: ["*.DtdProcessing", DtdProcessing], matches: "DtdProcessing\\.Parse$" }
+    tests:
+      - language: java
+        bad: "class A { void f(InputStream s) { DocumentBuilderFactory f = DocumentBuilderFactory.newInstance(); f.newDocumentBuilder().parse(s); } }"
+        good: "class A { void f(InputStream s) { DocumentBuilderFactory f = DocumentBuilderFactory.newInstance(); f.setFeature(\"http://apache.org/xml/features/disallow-doctype-decl\", true); f.newDocumentBuilder().parse(s); } }"
+
+  # ==== dependencies ======================================================================
+  - id: CF-S0801
+    title: Dependency with a known vulnerability
+    severity: high
+    confidence: high
+    assessment: confirmed
+    category: dependency
+    cwe: CWE-1395
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, rust]
+    message: "The declared dependency is affected by a published vulnerability."
+    remediation: Update the dependency to a fixed version.
+    effort: 30
+    match:
+      - native: vulnerable-dependency
+
+  # ==== input validation ==================================================================
+  - id: CF-S0901
+    title: Request body without validation
+    severity: low
+    confidence: medium
+    category: input-validation
+    cwe: CWE-20
+    languages: [java, kotlin]
+    message: "`{name}` accepts a request body without `@Valid`. Constraints declared on the type are not checked."
+    remediation: Annotate the parameter with `@Valid` and declare constraints on the fields.
+    effort: 15
+    match:
+      - function:
+          annotated: [PostMapping, PutMapping, PatchMapping]
+          parameter_annotated: [RequestBody]
+          parameter_lacks: [Valid, Validated]
+    tests:
+      - language: java
+        bad: "class A { @PostMapping void add(@RequestBody User u) { } }"
+        good: "class A { @PostMapping void add(@Valid @RequestBody User u) { } }"
+
+  - id: CF-S0902
+    title: Mass assignment of request data
+    severity: medium
+    confidence: medium
+    assessment: confirmed
+    category: input-validation
+    cwe: CWE-915
+    languages: [javascript, typescript, python, php]
+    message: "All fields of the request ({source}) are copied by `{sink}`. Clients can set fields such as `isAdmin` that were not meant to be public."
+    remediation: Copy an explicit list of allowed fields.
+    effort: 20
+    match:
+      - taint:
+          sources: [remote]
+          sinks:
+            - { languages: [javascript, typescript], calls: [Object.assign, _.merge, lodash.merge], args: [1, 2] }
+            - { languages: [php], calls: [extract], args: [0] }
+    tests:
+      - language: javascript
+        bad: "app.post('/', (req, res) => { Object.assign(user, req.body); });"
+        good: "app.post('/', (req, res) => { user.name = req.body.name; });"
+
+  - id: CF-S0903
+    title: Regular expression built from user input
+    severity: medium
+    confidence: medium
+    assessment: confirmed
+    category: input-validation
+    cwe: CWE-1333
+    languages: [java, kotlin, python, javascript, typescript, csharp]
+    message: "Untrusted data ({source}) is compiled as a regular expression by `{sink}`. Some patterns take exponential time and block the service."
+    remediation: Escape the input (`re.escape`, `Pattern.quote`), or match with a time limit.
+    effort: 15
+    match:
+      - taint:
+          sources: [remote, browser]
+          sinks:
+            - { languages: [java, kotlin], calls: [Pattern.compile], args: [0] }
+            - { languages: [python], calls: [re.compile, re.match, re.search, re.fullmatch, re.findall, re.sub], args: [0] }
+            - { languages: [javascript, typescript], calls: [RegExp], args: [0] }
+            - { languages: [csharp], calls: [Regex], args: [0] }
+          sanitizers: [re.escape, Pattern.quote, Regex.Escape, escapeRegExp, _.escapeRegExp, lodash.escapeRegExp]
+    tests:
+      - language: python
+        bad: "import re\ndef f(t):\n    return re.search(request.args['q'], t)\n"
+        good: "import re\ndef f(t):\n    return re.search(re.escape(request.args['q']), t)\n"
+
+  # ==== authentication ====================================================================
+  - id: CF-S1001
+    title: Token signature not verified
+    severity: critical
+    confidence: high
+    assessment: confirmed
+    category: authentication
+    cwe: CWE-347
+    languages: [python, javascript, typescript, java, kotlin, go]
+    message: "The token is read without checking its signature. Anyone can forge an identity."
+    remediation: Verify the signature with a fixed list of accepted algorithms.
+    effort: 20
+    match:
+      - call: { languages: [python], callee: [jwt.decode], args: [{ name: verify, matches: "^(?i:false)$" }] }
+      - query:
+          languages: [python]
+          query: "(call function: (_) @f arguments: (argument_list (keyword_argument name: (identifier) @k value: (dictionary (pair key: (string) @s value: (false))))) (#match? @f \"(^|\\\\.)decode$\") (#eq? @k \"options\") (#match? @s \"verify_signature\")) @match"
+      - query:
+          languages: [javascript, typescript]
+          query: "(call_expression function: (member_expression property: (property_identifier) @f) arguments: (arguments (object (pair key: (property_identifier) @k value: (array (string) @a)))) (#eq? @f \"verify\") (#eq? @k \"algorithms\") (#match? @a \"none\")) @match"
+      - call: { languages: [go], callee: ["*.ParseUnverified"] }
+      - call: { languages: [java, kotlin], callee: ["*.parseClaimsJwt", "Algorithm.none"] }
+    tests:
+      - language: python
+        bad: "import jwt\njwt.decode(t, options={'verify_signature': False})\n"
+        good: "import jwt\njwt.decode(t, key, algorithms=['HS256'])\n"
+
+  - id: CF-S1002
+    title: Token signed with a constant key
+    severity: high
+    confidence: high
+    assessment: confirmed
+    category: authentication
+    cwe: CWE-798
+    languages: [python, javascript, typescript, java, kotlin]
+    message: "`{callee}` uses a signing key from the source code. Everyone with access to the code can issue valid tokens."
+    remediation: Load the key from a secret store and rotate the current one.
+    effort: 30
+    match:
+      - call: { languages: [javascript, typescript], callee: [jwt.sign, jwt.verify, jsonwebtoken.sign, jsonwebtoken.verify], args: [{ index: 1, constant: true }] }
+      - call: { languages: [python], callee: [jwt.encode], args: [{ index: 1, constant: true }] }
+      - call: { languages: [java, kotlin], callee: ["Algorithm.HMAC256", "Algorithm.HMAC512"], args: [{ index: 0, constant: true }] }
+    tests:
+      - language: javascript
+        bad: "const jwt = require('jsonwebtoken'); const SECRET = 'abc'; jwt.sign({ id: 1 }, SECRET);"
+        good: "const jwt = require('jsonwebtoken'); jwt.sign({ id: 1 }, process.env.SECRET);"
+
+  - id: CF-S1003
+    title: Password compared in clear text
+    severity: medium
+    confidence: medium
+    category: authentication
+    cwe: CWE-256
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php]
+    message: "A password is compared directly. This suggests that passwords are stored in clear text, and the comparison time reveals how many characters match."
+    remediation: Store passwords with Argon2id, scrypt or bcrypt and compare them with the verification function of the library.
+    effort: 60
+    match:
+      - native: password-comparison
+    tests:
+      - language: python
+        bad: "def login(user, password):\n    return user.password == password\n"
+        good: "def login(user, password):\n    if password == '':\n        return False\n    return bcrypt.checkpw(password, user.password_hash)\n"
+      - language: java
+        bad: "class A { boolean f(User u, String password) { return u.getPassword().equals(password); } }"
+        good: "class A { boolean f(User u, String password) { return encoder.matches(password, u.getPassword()); } }"
+
+  # ==== authorization =====================================================================
+  - id: CF-S1101
+    title: State-changing endpoint without authorization
+    severity: medium
+    confidence: low
+    category: authorization
+    cwe: CWE-862
+    languages: [java, kotlin, csharp, python]
+    message: "`{name}` changes data but declares no authorization, while other endpoints in this file do."
+    remediation: Declare who may call the endpoint. If access is restricted elsewhere, suppress this finding with a reason.
+    effort: 20
+    match:
+      - function:
+          languages: [java, kotlin]
+          annotated: [PostMapping, PutMapping, DeleteMapping, PatchMapping]
+          lacks: [PreAuthorize, Secured, RolesAllowed, PostAuthorize]
+          used_elsewhere: true
+      - function:
+          languages: [csharp]
+          annotated: [HttpPost, HttpPut, HttpDelete, HttpPatch]
+          lacks: [Authorize, AllowAnonymous]
+          used_elsewhere: true
+      - function:
+          languages: [python]
+          annotated: [app.post, app.delete, app.put, router.post, router.delete, router.put, bp.route, app.route]
+          lacks: [login_required, permission_required, jwt_required, requires_auth, roles_required]
+          used_elsewhere: true
+    tests:
+      - language: java
+        bad: "class A { @PreAuthorize(\"x\") @PostMapping void a() { } @DeleteMapping void b() { } }"
+        good: "@PreAuthorize(\"x\") class A { @PostMapping void a() { } @DeleteMapping void b() { } }"
+
+  - id: CF-S1102
+    title: All requests permitted
+    severity: medium
+    confidence: medium
+    category: authorization
+    cwe: CWE-862
+    languages: [java, kotlin]
+    message: "The security configuration lets every request pass without authentication."
+    remediation: End the configuration with `anyRequest().authenticated()` and permit public paths one by one.
+    effort: 15
+    match:
+      - call: { callee: ["*.anyRequest().permitAll"] }
+    tests:
+      - language: java
+        bad: "class A { void f(HttpSecurity h) { h.authorizeRequests().anyRequest().permitAll(); } }"
+        good: "class A { void f(HttpSecurity h) { h.authorizeRequests().antMatchers(\"/\").permitAll().anyRequest().authenticated(); } }"

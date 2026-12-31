@@ -1,0 +1,75 @@
+[workspace]
+resolver = "3"
+members = [
+    "engine/core",
+    "engine/ir",
+    "engine/languages",
+    "engine/semantic",
+    "engine/flow",
+    "engine/rules",
+    "engine/dependencies",
+    "engine/analyzer",
+    "reporting",
+    "storage",
+    "api",
+    "cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "Apache-2.0"
+authors = ["ZTXk"]
+repository = "https://github.com/Ztxkk/CodeForge"
+publish = false
+
+[workspace.dependencies]
+codeforge-core = { path = "engine/core" }
+codeforge-ir = { path = "engine/ir" }
+codeforge-languages = { path = "engine/languages" }
+codeforge-semantic = { path = "engine/semantic" }
+codeforge-flow = { path = "engine/flow" }
+codeforge-rules = { path = "engine/rules" }
+codeforge-dependencies = { path = "engine/dependencies" }
+codeforge-analyzer = { path = "engine/analyzer" }
+codeforge-reporting = { path = "reporting" }
+codeforge-storage = { path = "storage" }
+codeforge-api = { path = "api" }
+
+anstream = "1"
+argon2 = "0.6"
+axum = "0.8"
+blake3 = "1.8"
+clap = { version = "4.6", features = ["derive", "env", "wrap_help"] }
+getrandom = "0.4"
+globset = "0.4"
+ignore = "0.4"
+postcard = { version = "1", features = ["use-std"] }
+rayon = "1.12"
+regex = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+sqlx = { version = "0.9", default-features = false, features = ["any", "postgres", "runtime-tokio", "sqlite", "tls-rustls"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "0.9"
+tree-sitter = "0.27"
+url = "2"
+ureq = { version = "3", features = ["json"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# Parsers are C code and dominate debug-build run time; optimise dependencies only.
+[profile.dev.package."*"]
+opt-level = 2

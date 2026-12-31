@@ -1,0 +1,69 @@
+# CodeForge with PostgreSQL. With the profile `https`, Caddy publishes it and obtains the certificate.
+# The server itself is only reachable from this machine. See docs/deployment.md.
+
+name: codeforge
+
+services:
+  proxy:
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on:
+      - codeforge
+
+  codeforge:
+    build: ..
+    restart: unless-stopped
+    ports:
+      # For a proxy that already runs on this machine.
+      - "127.0.0.1:${CODEFORGE_PORT:-8080}:8080"
+    environment:
+      CODEFORGE_DATABASE: postgres://codeforge:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@database/codeforge
+      CODEFORGE_BEHIND_PROXY: "true"
+      CODEFORGE_THREADS: ${CODEFORGE_THREADS:-2}
+      CODEFORGE_REGISTRATION: ${CODEFORGE_REGISTRATION:-false}
+      CODEFORGE_OPERATOR: ${CODEFORGE_OPERATOR:-}
+      CODEFORGE_CONTACT: ${CODEFORGE_CONTACT:-}
+      CODEFORGE_STORAGE_LIMIT_MB: ${CODEFORGE_STORAGE_LIMIT_MB:-3000}
+    volumes:
+      - work:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${CODEFORGE_MEMORY:-2g}
+    depends_on:
+      database:
+        condition: service_healthy
+
+  database:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: codeforge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: codeforge
+    volumes:
+      # From version 18 on, the image keeps its data in a directory per version below this one.
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username codeforge"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  certificates:
+  work:
+  database:

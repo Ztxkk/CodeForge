@@ -1,0 +1,25 @@
+# Runs the server without containers. See docs/deployment.md.
+
+[Unit]
+Description=CodeForge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/codeforge serve
+Environment=CODEFORGE_DATA=/var/lib/codeforge
+Environment=CODEFORGE_BEHIND_PROXY=true
+# For example CODEFORGE_DATABASE=postgres://codeforge:password@localhost/codeforge
+EnvironmentFile=-/etc/codeforge.env
+User=codeforge
+StateDirectory=codeforge
+Restart=on-failure
+MemoryMax=2G
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

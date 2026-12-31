@@ -1,0 +1,25 @@
+[package]
+name = "codeforge-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Projects, analysis history and accounts in SQLite or PostgreSQL"
+
+[lints]
+workspace = true
+
+[dependencies]
+codeforge-analyzer = { workspace = true }
+codeforge-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+codeforge-rules = { workspace = true }
+tokio = { workspace = true }

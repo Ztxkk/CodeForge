@@ -1,0 +1,102 @@
+{
+    "_comment": "Import this file in the administration of the panel under Nests. See docs/pterodactyl.md.",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-12-31T00:00:00+00:00",
+    "name": "CodeForge",
+    "author": "186107579+Ztxkk@users.noreply.github.com",
+    "description": "Static analysis and security platform with a dashboard. Everything is kept in the directory of the server: the program, and the database in `data`.",
+    "features": null,
+    "docker_images": {
+        "Debian 13": "ghcr.io/parkervcp/yolks:debian"
+    },
+    "file_denylist": [],
+    "startup": "chmod +x codeforge; ./codeforge user list | grep -qw admin || ./codeforge user add admin --role admin; ./codeforge serve --listen 0.0.0.0:{{SERVER_PORT}}",
+    "config": {
+        "files": "{}",
+        "startup": "{\"done\": \"listens on http\"}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# Files are in /mnt/server. A reinstallation keeps the program and the data.\nmkdir -p /mnt/server/data\nif [ ! -f /mnt/server/codeforge ]; then\n    echo \"Upload the Linux program 'codeforge' to the main directory of this server, then start it.\"\nfi\necho \"Installation finished\"\n",
+            "container": "ghcr.io/parkervcp/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Data directory",
+            "description": "Holds the database, caches and working copies.",
+            "env_variable": "CODEFORGE_DATA",
+            "default_value": "data",
+            "user_viewable": true,
+            "user_editable": false,
+            "rules": "required|string|in:data",
+            "field_type": "text"
+        },
+        {
+            "name": "Behind a proxy",
+            "description": "`true` if a proxy such as nginx sets X-Forwarded-For. Without a proxy it has to be `false`, because clients could fake their address.",
+            "env_variable": "CODEFORGE_BEHIND_PROXY",
+            "default_value": "true",
+            "user_viewable": true,
+            "user_editable": false,
+            "rules": "required|string|in:true,false",
+            "field_type": "text"
+        },
+        {
+            "name": "Threads per analysis",
+            "description": "0 uses all processors.",
+            "env_variable": "CODEFORGE_THREADS",
+            "default_value": "2",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:0,64",
+            "field_type": "text"
+        },
+        {
+            "name": "Registration",
+            "description": "`true` lets everybody create an account. Operator and contact have to be set for this.",
+            "env_variable": "CODEFORGE_REGISTRATION",
+            "default_value": "false",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:true,false",
+            "field_type": "text"
+        },
+        {
+            "name": "Operator",
+            "description": "Who runs this server. The privacy policy and the terms show it.",
+            "env_variable": "CODEFORGE_OPERATOR",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:200",
+            "field_type": "text"
+        },
+        {
+            "name": "Contact",
+            "description": "Email or https address where users reach the operator, for example to have their data deleted.",
+            "env_variable": "CODEFORGE_CONTACT",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:200",
+            "field_type": "text"
+        },
+        {
+            "name": "Storage limit",
+            "description": "Size of the database in MB from which on members cannot add results.",
+            "env_variable": "CODEFORGE_STORAGE_LIMIT_MB",
+            "default_value": "2000",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|min:0",
+            "field_type": "text"
+        }
+    ]
+}

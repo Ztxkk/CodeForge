@@ -1,0 +1,9 @@
+/target/
+node_modules/
+/dashboard/dist/
+.codeforge/
+*.log
+.env
+/benchmarks/corpus/
+/benchmarks/results/
+/deploy/backups/

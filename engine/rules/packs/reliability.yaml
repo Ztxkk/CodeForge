@@ -1,0 +1,335 @@
+schema: 1
+pack:
+  id: codeforge-reliability
+  name: CodeForge reliability rules
+  version: 1.0.0
+  description: Defects that lead to wrong results, crashes or exhausted resources.
+
+rules:
+  - id: CF-R0101
+    title: Resource is not released
+    severity: medium
+    confidence: medium
+    assessment: confirmed
+    category: resource-management
+    cwe: CWE-772
+    languages: [java, kotlin, python, csharp, go, c, cpp, php, lua]
+    message: "`{name}` is opened by `{callee}` and {value}."
+    remediation: Release the resource on every path, best with `try`-with-resources, `with`, `using` or `defer`.
+    effort: 15
+    match: [{ native: resource-leak }]
+    tests:
+      - language: python
+        bad: "def f(p):\n    h = open(p)\n    data = h.read()\n    return data\n"
+        good: "def f(p):\n    with open(p) as h:\n        return h.read()\n"
+      - language: c
+        bad: "int f(int n) { char *p = malloc(n); if (!p) return 1; if (n > 9) return 2; free(p); return 0; }"
+        good: "int f(int n) { char *p = malloc(n); if (!p) return 1; memset(p, 0, n); free(p); return 0; }"
+
+  - id: CF-R0102
+    title: Memory used after it was freed
+    severity: critical
+    confidence: high
+    assessment: confirmed
+    category: resource-management
+    cwe: CWE-416
+    languages: [c, cpp]
+    message: "`{name}` is used after it was released. The memory may already belong to something else."
+    remediation: Move the release behind the last use and set the pointer to NULL afterwards.
+    effort: 30
+    match: [{ native: use-after-free }]
+    tests:
+      - language: c
+        bad: "int f(int *p) { free(p); return *p; }"
+        good: "int f(int *p) { int v = *p; free(p); return v; }"
+
+  - id: CF-R0103
+    title: Memory freed twice
+    severity: high
+    confidence: high
+    assessment: confirmed
+    category: resource-management
+    cwe: CWE-415
+    languages: [c, cpp]
+    message: "`{name}` is released a second time, which corrupts the heap."
+    remediation: Release the memory in one place and set the pointer to NULL.
+    effort: 30
+    match: [{ native: double-free }]
+    tests:
+      - language: c
+        bad: "void f(int *p) { free(p); free(p); }"
+        good: "void f(int *p, int *q) { free(p); free(q); }"
+
+  - id: CF-R0201
+    title: Variable assigned to itself
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: correctness
+    cwe: CWE-480
+    languages: &code [java, kotlin, python, javascript, typescript, c, cpp, csharp, go, rust, php, lua]
+    message: "`{name}` is assigned to itself. Usually one side should be a different variable or a field."
+    remediation: Correct the target or the value, or remove the statement.
+    effort: 5
+    match: [{ native: self-assignment }]
+    tests:
+      - language: java
+        bad: "class A { int n; A(int m) { n = n; } }"
+        good: "class A { int n; A(int n) { this.n = n; } }"
+
+  - id: CF-R0202
+    title: Identical operands
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: correctness
+    cwe: CWE-1025
+    languages: *code
+    message: "Both sides of the operator are `{value}`. The result is always the same."
+    remediation: Compare or combine the intended operands.
+    effort: 10
+    match: [{ native: identical-operands }]
+    tests:
+      - language: javascript
+        bad: "function f(a, b) { return a.x === a.x && b; }"
+        good: "function f(a, b) { return a.x === b.x && a !== a; }"
+
+  - id: CF-R0203
+    title: Branches with identical code
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: correctness
+    languages: *code
+    message: "Both branches of the condition do the same, so the condition has no effect."
+    remediation: Remove the condition, or correct the branch that was copied.
+    effort: 10
+    match: [{ native: identical-branches }]
+    tests:
+      - language: python
+        bad: "def f(a):\n    if a:\n        return run(1, 2)\n    else:\n        return run(1, 2)\n"
+        good: "def f(a):\n    if a:\n        return run(1, 2)\n    else:\n        return run(2, 1)\n"
+
+  - id: CF-R0204
+    title: Assignment inside a condition
+    severity: medium
+    confidence: medium
+    category: correctness
+    cwe: CWE-481
+    languages: [c, cpp, javascript, typescript, php]
+    message: "The condition assigns a constant to `{name}` instead of comparing it."
+    remediation: Use the comparison operator.
+    effort: 5
+    match: [{ native: assignment-in-condition }]
+    tests:
+      - language: c
+        bad: "int f(int a) { if (a = 1) return 1; return 0; }"
+        good: "int f(int a) { int c; while ((c = getchar()) != -1) a++; if (a == 1) return 1; return 0; }"
+
+  - id: CF-R0205
+    title: Condition repeated in the same chain
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: correctness
+    cwe: CWE-561
+    languages: *code
+    message: "An earlier branch already tests `{value}`, so this branch never runs."
+    remediation: Correct the condition or remove the branch.
+    effort: 10
+    match: [{ native: repeated-condition }]
+    tests:
+      - language: python
+        bad: "def f(a):\n    if a == 1:\n        x()\n    elif a == 1:\n        y()\n"
+        good: "def f(a):\n    if a == 1:\n        x()\n    elif a == 2:\n        y()\n"
+
+  - id: CF-R0206
+    title: Strings compared by reference
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: correctness
+    cwe: CWE-597
+    languages: [java]
+    message: "`==` compares references, not text. Equal strings can be different objects."
+    remediation: Use `equals`, with the constant first to be safe against null.
+    effort: 5
+    match: [{ native: string-reference-comparison }]
+    tests:
+      - language: java
+        bad: "class A { boolean f(String s) { return s == \"a\"; } }"
+        good: "class A { boolean f(String s, char c) { return \"a\".equals(s) || s == null || c == 'a'; } }"
+
+  - id: CF-R0207
+    title: Mutable default argument
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: correctness
+    languages: [python]
+    message: "The default value of `{name}` is created once and shared by all calls. Changes persist between calls."
+    remediation: Use `None` as the default and create the object inside the function.
+    effort: 5
+    match: [{ native: mutable-default }]
+    tests:
+      - language: python
+        bad: "def f(a=[]):\n    a.append(1)\n    return a\n"
+        good: "def f(a=None, b=()):\n    return a or list(b)\n"
+
+  - id: CF-R0208
+    title: Return inside finally
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: error-handling
+    cwe: CWE-584
+    languages: [java, kotlin, python, javascript, typescript]
+    message: "Leaving a `finally` block with a jump discards the pending exception or return value."
+    remediation: Move the statement behind the `try` statement.
+    effort: 10
+    match: [{ native: jump-in-finally }]
+    tests:
+      - language: python
+        bad: "def f():\n    try:\n        a()\n    finally:\n        return 1\n"
+        good: "def f():\n    try:\n        a()\n    finally:\n        b()\n    return 1\n"
+
+  - id: CF-R0209
+    title: Duplicate key in literal
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: correctness
+    cwe: CWE-694
+    languages: [python, javascript, typescript, php, lua]
+    message: "The key `{name}` occurs twice. The first value is lost."
+    remediation: Remove or rename one of the entries.
+    effort: 5
+    match: [{ native: duplicate-key }]
+    tests:
+      - language: python
+        bad: "d = {'a': 1, 'b': 2, 'a': 3}\n"
+        good: "d = {'a': 1, 'b': 2}\n"
+
+  - id: CF-R0210
+    title: equals without hashCode
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: correctness
+    cwe: CWE-581
+    languages: [java]
+    message: "`{name}` overrides `{value}` only. Equal objects can then disappear in hash maps and sets."
+    remediation: Override `equals` and `hashCode` together, based on the same fields.
+    effort: 15
+    match: [{ native: equals-hashcode }]
+    tests:
+      - language: java
+        bad: "class A { public boolean equals(Object o) { return true; } }"
+        good: "class A { public boolean equals(Object o) { return true; } public int hashCode() { return 1; } }"
+
+  - id: CF-R0211
+    title: Function always calls itself
+    severity: high
+    confidence: high
+    assessment: confirmed
+    category: correctness
+    cwe: CWE-674
+    # Overloading and trait dispatch decide in C++ and Rust; their compilers report real cases.
+    languages: [java, kotlin, python, javascript, typescript, csharp, go, php, lua, c]
+    message: "Every path through `{name}` calls it again. The recursion never ends."
+    remediation: Add an exit condition before the recursive call.
+    effort: 20
+    match: [{ native: infinite-recursion }]
+    tests:
+      - language: java
+        bad: "class A { int getX() { return this.getX(); } }"
+        good: "class A { int f(int n) { if (n == 0) return 1; return n * f(n - 1); } }"
+
+  - id: CF-R0212
+    title: Comparison with NaN
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: correctness
+    languages: [java, kotlin, javascript, typescript, python, csharp, go]
+    message: "NaN is not equal to anything, not even to itself. The comparison is always false."
+    remediation: Use `isNaN` or its counterpart in the language.
+    effort: 5
+    match: [{ native: nan-comparison }]
+    tests:
+      - language: javascript
+        bad: "function f(a) { return a === NaN; }"
+        good: "function f(a) { return Number.isNaN(a); }"
+
+  - id: CF-R0301
+    title: Exception silently ignored
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: error-handling
+    cwe: CWE-390
+    languages: [java, kotlin, python, javascript, typescript, csharp, cpp, php]
+    message: "The handler is empty. Failures disappear without a trace."
+    remediation: Handle or log the error. If ignoring it is correct, say why in a comment inside the block.
+    effort: 10
+    match: [{ native: empty-catch }]
+    tests:
+      - language: java
+        bad: "class A { void f() { try { g(); } catch (Exception e) { } } }"
+        good: "class A { void f() { try { g(); } catch (Exception e) { log(e); } } }"
+      - language: python
+        bad: "try:\n    f()\nexcept Exception:\n    pass\n"
+        good: "with suppress(Exception):\n    f()\n"
+
+  - id: CF-R0303
+    title: Expected exception ignored without explanation
+    severity: low
+    confidence: medium
+    assessment: potential
+    category: error-handling
+    cwe: CWE-390
+    languages: [java, kotlin, python, javascript, typescript, csharp, cpp, php]
+    message: "`{name}` is ignored without a comment. Readers cannot tell whether this is intended."
+    remediation: Say in a comment inside the block why the error does not matter, or handle it.
+    effort: 5
+    match: [{ native: empty-specific-catch }]
+    tests:
+      - language: python
+        bad: "try:\n    f()\nexcept ValueError:\n    pass\n"
+        good: "try:\n    f()\nexcept ValueError:\n    # the cache is optional\n    pass\n"
+
+  - id: CF-R0302
+    title: Overly broad exception handler
+    severity: low
+    confidence: high
+    assessment: confirmed
+    category: error-handling
+    cwe: CWE-396
+    languages: [python, java, kotlin]
+    message: "The handler also catches {value}, which hides programming errors and prevents a clean shutdown."
+    remediation: Catch the exceptions the code can handle.
+    effort: 10
+    match: [{ native: broad-catch }]
+    tests:
+      - language: python
+        bad: "try:\n    f()\nexcept:\n    g()\n"
+        good: "try:\n    f()\nexcept Exception:\n    g()\n"
+
+  - id: CF-R0401
+    title: DELETE or UPDATE without WHERE
+    severity: high
+    confidence: medium
+    category: correctness
+    languages: [sql]
+    message: "The statement changes every row of the table."
+    remediation: Add a WHERE clause. To empty a table on purpose, use TRUNCATE.
+    effort: 10
+    match:
+      - query: { query: "(statement (delete) . (from (keyword_from) (object_reference) .)) @match" }
+      - query: { query: "(statement (update (keyword_update) (relation) (keyword_set) (assignment) .)) @match" }
+    tests:
+      - language: sql
+        bad: "DELETE FROM users;"
+        good: "DELETE FROM users WHERE id = 1; UPDATE users SET a = 1 WHERE id = 2;"
+      - language: sql
+        bad: "UPDATE users SET active = 1;"

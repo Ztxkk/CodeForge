@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # An old distribution, so that the binary also runs on others.
+          - os: ubuntu-22.04
+            name: codeforge-linux-x86_64
+          - os: windows-latest
+            name: codeforge-windows-x86_64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci && npm run build
+        working-directory: dashboard
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: The tag matches the version
+        run: test "v$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')" = "$GITHUB_REF_NAME"
+        if: runner.os == 'Linux'
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p codeforge-cli
+      - name: Pack
+        run: |
+          mkdir "$NAME" out
+          cp target/release/codeforge${{ runner.os == 'Windows' && '.exe' || '' }} LICENSE THIRD-PARTY-LICENSES.txt README.md "$NAME/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "out/$NAME.zip" "$NAME"
+          else
+            tar czf "out/$NAME.tar.gz" "$NAME"
+          fi
+          cd out && sha256sum * > "$NAME.sha256"
+        env:
+          NAME: ${{ matrix.name }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: out
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # The action downloads the release that was just published.
+  action:
+    needs: publish
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./
+        with:
+          version: ${{ github.ref_name }}
+          path: engine/core
+      - run: test -s codeforge.sarif
+        shell: bash

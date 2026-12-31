@@ -1,0 +1,301 @@
+schema: 1
+pack:
+  id: codeforge-maintainability
+  name: CodeForge maintainability rules
+  version: 1.0.0
+  description: Unused and unreachable code, complexity, duplication and architecture.
+
+rules:
+  - id: CF-M0101
+    title: Unused variable
+    severity: low
+    confidence: high
+    assessment: confirmed
+    category: unused-code
+    cwe: CWE-563
+    languages: &code [java, kotlin, python, javascript, typescript, c, cpp, csharp, go, rust, php, lua]
+    message: "`{name}` is never read."
+    remediation: Remove the variable. Keep the right-hand side if it has a side effect.
+    effort: 5
+    match: [{ native: unused-variable }]
+    tests:
+      - language: java
+        bad: "class A { void f() { int a = 1; } }"
+        good: "class A { int f() { int a = 1; return a; } }"
+      - language: python
+        bad: "def f():\n    a = 1\n"
+        good: "def f():\n    _ = 1\n    a, b = g()\n    return a\n"
+
+  - id: CF-M0102
+    title: Unused import
+    severity: info
+    confidence: high
+    assessment: confirmed
+    category: unused-code
+    languages: [java, kotlin, python, javascript, typescript, php]
+    message: "`{name}` is imported but not used."
+    remediation: Remove the import.
+    effort: 2
+    match: [{ native: unused-import }]
+    tests:
+      - language: python
+        bad: "import os\nimport sys\nprint(sys.argv)\n"
+        good: "import sys\nfrom a import b\n__all__ = ['b']\nprint(sys.argv)\n"
+      - language: java
+        bad: "import a.B; class A { }"
+        good: "import a.B; class A { B b; }"
+
+  - id: CF-M0103
+    title: Unused private function
+    severity: low
+    confidence: medium
+    assessment: confirmed
+    category: unused-code
+    cwe: CWE-561
+    languages: [java, kotlin, python, javascript, typescript, c, csharp, go, php, lua]
+    message: "`{name}` is not visible outside of {value} and is never used there."
+    remediation: Remove the function.
+    effort: 10
+    match: [{ native: unused-function }]
+    tests:
+      - language: java
+        bad: "class A { private void f() { } }"
+        good: "class A { private void f() { } public void g() { f(); } }"
+
+  - id: CF-M0104
+    title: Assigned value is never used
+    severity: low
+    confidence: high
+    assessment: confirmed
+    category: dead-code
+    cwe: CWE-563
+    languages: *code
+    message: "The value assigned to `{name}` is overwritten or discarded before it is read."
+    remediation: Remove the assignment, or use the value that was computed.
+    effort: 10
+    match: [{ native: dead-store }]
+    tests:
+      - language: javascript
+        bad: "function f(g) { let a = g(); a = 2; return a; }"
+        good: "function f(g) { let a = 0; if (g) a = 2; return a; }"
+
+  - id: CF-M0201
+    title: Unreachable code
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: dead-code
+    cwe: CWE-561
+    languages: *code
+    message: "No path through the function reaches this code."
+    remediation: Remove the code, or correct the jump in front of it.
+    effort: 10
+    match: [{ native: unreachable-code }]
+    tests:
+      - language: python
+        bad: "def f():\n    return 1\n    g()\n"
+        good: "def f(a):\n    if a:\n        return 1\n    g()\n"
+
+  - id: CF-M0301
+    title: High cyclomatic complexity
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: complexity
+    cwe: CWE-1121
+    languages: *code
+    message: "`{name}` has a cyclomatic complexity of {value}: that many independent paths need to be tested."
+    remediation: Split the function along its decisions, for example with early returns or lookup tables.
+    effort: 60
+    match: [{ native: cyclomatic-complexity }]
+
+  - id: CF-M0302
+    title: High cognitive complexity
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: complexity
+    languages: *code
+    message: "`{name}` has a cognitive complexity of {value}. Nested and interrupted control flow makes it hard to follow."
+    remediation: Reduce nesting with early returns and move nested blocks to functions with a telling name.
+    effort: 60
+    match: [{ native: cognitive-complexity }]
+
+  - id: CF-M0303
+    title: Long function
+    severity: low
+    confidence: high
+    assessment: confirmed
+    category: complexity
+    cwe: CWE-1080
+    languages: *code
+    message: "`{name}` has {value}."
+    remediation: Move separate steps to functions of their own.
+    effort: 45
+    match: [{ native: function-length }]
+
+  - id: CF-M0304
+    title: Too many parameters
+    severity: low
+    confidence: high
+    assessment: confirmed
+    category: complexity
+    cwe: CWE-1064
+    languages: *code
+    message: "`{name}` has {value}."
+    remediation: Group related parameters into an object.
+    effort: 30
+    match: [{ native: parameter-count }]
+
+  - id: CF-M0305
+    title: Deeply nested code
+    severity: low
+    confidence: high
+    assessment: confirmed
+    category: complexity
+    cwe: CWE-1124
+    languages: *code
+    message: "`{name}` nests control structures {value} levels deep."
+    remediation: Return early, or move inner blocks to functions.
+    effort: 30
+    match: [{ native: nesting-depth }]
+
+  - id: CF-M0306
+    title: Large file
+    severity: low
+    confidence: high
+    assessment: confirmed
+    category: complexity
+    cwe: CWE-1080
+    languages: *code
+    message: "The file has {value}."
+    remediation: Split the file by responsibility.
+    effort: 120
+    match: [{ native: file-length }]
+
+  - id: CF-M0307
+    title: Type with too many methods
+    severity: low
+    confidence: high
+    assessment: confirmed
+    category: complexity
+    cwe: CWE-1093
+    languages: [java, kotlin, python, javascript, typescript, cpp, csharp, go, rust, php]
+    message: "`{name}` has {value}."
+    remediation: Extract groups of methods that belong together into separate types.
+    effort: 120
+    match: [{ native: type-size }]
+
+  - id: CF-M0401
+    title: Duplicated code
+    severity: low
+    confidence: high
+    assessment: confirmed
+    category: duplication
+    cwe: CWE-1041
+    languages: *code
+    message: "{value} are repeated in {name}."
+    remediation: Move the shared code to one place.
+    effort: 30
+    match: [{ native: duplicate-code }]
+
+  - id: CF-M0501
+    title: Circular dependency
+    severity: medium
+    confidence: high
+    assessment: confirmed
+    category: architecture
+    cwe: CWE-1047
+    languages: *code
+    message: "{value} depend on each other in a circle: {name}. None of them can be understood, tested or reused alone."
+    remediation: Move the shared part to a module both can depend on, or invert one dependency with an interface.
+    effort: 120
+    match: [{ native: circular-dependency }]
+
+  - id: CF-M0601
+    title: Open TODO comment
+    severity: info
+    confidence: high
+    assessment: confirmed
+    category: style
+    cwe: CWE-546
+    languages: [java, kotlin, python, javascript, typescript, c, cpp, csharp, go, rust, php, lua, sql]
+    message: "Unfinished work: {match}"
+    remediation: Do the work or move it to the issue tracker.
+    effort: 10
+    match:
+      - regex: { target: comment, pattern: "\\b(TODO|FIXME|XXX|HACK)\\b[^\\n]*" }
+    tests:
+      - language: java
+        bad: "class A { /* TODO: finish */ }"
+        good: "class A { String todo = \"TODO\"; }"
+
+  - id: CF-M0602
+    title: Debugging statement left in the code
+    severity: low
+    confidence: high
+    assessment: confirmed
+    category: style
+    cwe: CWE-489
+    languages: [javascript, typescript, python, php]
+    message: "`{callee}` is a debugging aid and stops or slows down the program."
+    remediation: Remove the statement.
+    effort: 2
+    match:
+      - call: { languages: [javascript, typescript], callee: [debugger] }
+      - call: { languages: [python], callee: [pdb.set_trace, breakpoint, ipdb.set_trace] }
+      - call: { languages: [php], callee: [var_dump, debug_backtrace, xdebug_break] }
+    tests:
+      - language: javascript
+        bad: "function f() { debugger; }"
+        good: "function f() { return 1; }"
+
+  - id: CF-M0603
+    title: Comparison with type conversion
+    severity: info
+    confidence: high
+    assessment: confirmed
+    category: style
+    cwe: CWE-1025
+    languages: [javascript, typescript]
+    message: "`==` converts its operands first, so that `0 == \"\"` holds."
+    remediation: Use `===` or `!==`.
+    effort: 2
+    match: [{ native: loose-equality }]
+    tests:
+      - language: javascript
+        bad: "function f(a) { return a == 1; }"
+        good: "function f(a) { return a === 1 || a == null; }"
+
+  - id: CF-M0604
+    title: Comparison with None by equality
+    severity: info
+    confidence: high
+    assessment: confirmed
+    category: style
+    languages: [python]
+    message: "`== None` calls `__eq__` of the object, which may answer anything."
+    remediation: Use `is None` or `is not None`.
+    effort: 2
+    match: [{ native: none-equality }]
+    tests:
+      - language: python
+        bad: "def f(a):\n    return a == None\n"
+        good: "def f(a):\n    return a is None\n"
+
+  - id: CF-M0605
+    title: SELECT of all columns
+    severity: info
+    confidence: high
+    assessment: confirmed
+    category: style
+    languages: [sql]
+    message: "`SELECT *` returns columns nobody asked for and breaks when the table changes."
+    remediation: List the columns that are needed.
+    effort: 5
+    match:
+      - query: { query: "(select_expression (term value: (all_fields))) @match" }
+    tests:
+      - language: sql
+        bad: "SELECT * FROM users;"
+        good: "SELECT id, COUNT(*) FROM users GROUP BY id;"

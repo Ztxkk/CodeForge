@@ -1,0 +1,12 @@
+*
+!Cargo.toml
+!Cargo.lock
+!engine
+!reporting
+!storage
+!api
+!cli
+!dashboard
+dashboard/node_modules
+dashboard/dist
+dashboard/.*
