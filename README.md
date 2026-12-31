@@ -107,7 +107,7 @@ Reports are available as JSON, SARIF 2.1.0, HTML, CSV and Markdown.
 ## In a build
 
 ```yaml
-- uses: Ztxkk/CodeForge@v0.1.1
+- uses: Ztxkk/CodeForge@v0.1.2
 - uses: github/codeql-action/upload-sarif@v3
   if: always()
   with:

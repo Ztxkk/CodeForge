@@ -1,9 +1,9 @@
 //! Who is asking, and whether the request may come from where it comes.
 
-use crate::App;
 use crate::accounts::blocked;
 use crate::error::{ApiError, ApiResult};
 use crate::limits::network;
+use crate::{App, MAX_BODY_BYTES};
 use argon2::password_hash::phc::PasswordHash;
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
@@ -13,6 +13,7 @@ use axum::middleware::Next;
 use axum::response::Response;
 use codeforge_storage::{Role, User};
 use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 
 /// The prefix makes browsers refuse a cookie that another site of the same domain has set.
 pub fn cookie_name(secure: bool) -> &'static str {
@@ -243,8 +244,9 @@ fn check_client(app: &App, request: &Request) -> ApiResult<()> {
 
 /// Checks every request and adds security headers to every response.
 pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Response {
-    let mut response = match check_origin(&app, &request).and_then(|()| check_client(&app, &request)) {
-        Ok(()) => next.run(request).await,
+    let allowed = check_origin(&app, &request).and_then(|()| check_client(&app, &request));
+    let mut response = match receive(request).await.and_then(|request| allowed.map(|()| request)) {
+        Ok(request) => next.run(request).await,
         Err(e) => axum::response::IntoResponse::into_response(e),
     };
     let headers = response.headers_mut();
@@ -265,6 +267,21 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     }
     headers.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
     response
+}
+
+/// Reads small bodies before anything can refuse the request. Otherwise the connection closes while the
+/// client is still sending, and the client may never see the answer.
+async fn receive(request: Request) -> ApiResult<Request> {
+    let length = request.headers().get(header::CONTENT_LENGTH).and_then(|l| l.to_str().ok()?.parse::<usize>().ok());
+    if !length.is_some_and(|l| (1..=MAX_BODY_BYTES).contains(&l)) {
+        return Ok(request);
+    }
+    let (parts, body) = request.into_parts();
+    let bytes = tokio::time::timeout(Duration::from_secs(30), axum::body::to_bytes(body, MAX_BODY_BYTES)).await;
+    match bytes {
+        Ok(Ok(bytes)) => Ok(Request::from_parts(parts, bytes.into())),
+        _ => Err(ApiError::invalid("The request is incomplete")),
+    }
 }
 
 fn check_origin(app: &App, request: &Request) -> ApiResult<()> {

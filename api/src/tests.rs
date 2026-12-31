@@ -684,6 +684,25 @@ fn members_cannot_fill_the_disk() {
 }
 
 #[test]
+fn refused_requests_are_read_to_the_end() {
+    use std::io::{Read, Write};
+    let f = fixture(Access::Accounts);
+    let mut connection = std::net::TcpStream::connect(f.address).unwrap();
+    connection.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut answer = |head: &str, body: &str| {
+        connection.write_all(head.as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        connection.write_all(body.as_bytes()).unwrap();
+        let mut buffer = [0; 4096];
+        let length = connection.read(&mut buffer).unwrap();
+        String::from_utf8_lossy(&buffer[..length]).into_owned()
+    };
+    let head = "POST /api/v1/projects HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n";
+    assert!(answer(head, "{}").starts_with("HTTP/1.1 401"));
+    assert!(answer("GET /api/v1/health HTTP/1.1\r\nhost: localhost\r\n\r\n", "").starts_with("HTTP/1.1 200"));
+}
+
+#[test]
 fn requests_of_other_sites_are_refused() {
     let f = fixture(Access::Accounts);
     let body = || Some(json!({ "name": "ada", "password": PASSWORD }));
