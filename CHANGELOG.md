@@ -3,6 +3,10 @@
 The format follows [Keep a Changelog](https://keepachangelog.com). Versions follow
 [Semantic Versioning](https://semver.org); before 1.0, minor versions may break compatibility.
 
+## 0.1.1 - 2026-12-31
+
+- The Windows program starts without the Visual C++ Redistributable
+
 ## 0.1.0 - 2026-12-31
 
 First version.

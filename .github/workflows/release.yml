@@ -34,6 +34,9 @@ jobs:
         if: runner.os == 'Linux'
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p codeforge-cli
+      - name: The program needs no further installation
+        run: "! grep -qai vcruntime140 target/release/codeforge.exe"
+        if: runner.os == 'Windows'
       - name: Pack
         run: |
           mkdir "$NAME" out

@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: Ztxkk/CodeForge@v0.1.0
+      - uses: Ztxkk/CodeForge@v0.1.1
         with:
           path: .
           arguments: --fail-on high
